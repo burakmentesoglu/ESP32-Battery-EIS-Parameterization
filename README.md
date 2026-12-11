@@ -2,6 +2,9 @@
 
 A minimalist, hardware-efficient electrochemical parameterization and **Electrochemical Impedance Spectroscopy (EIS)** platform for rechargeable and primary batteries. Using only **1x ESP32**, **1x Reference Resistor ($R_{\text{ref}}$)**, and a **3-wire breadboard topology** (no external MOSFETs or DC-blocking capacitors required), this system applies controlled square-wave current pulses via tri-state GPIO load modulation and extracts time-domain and frequency-domain equivalent circuit parameters.
 
+> **Which file do I open?**  
+> Simply double-click **[`Run_Battery_GUI.bat`](Run_Battery_GUI.bat)**! It opens the unified 4-tab Desktop Studio GUI directly (and on a brand-new PC, automatically launches [`Easy_Setup_Wizard.bat`](Easy_Setup_Wizard.bat) first to install Python, drivers, libraries, and firmware).
+
 ---
 
 ## Table of Contents
@@ -109,16 +112,7 @@ On any Windows 10/11 PC (including a freshly formatted machine):
 
 > For detailed manual commands and troubleshooting, see **[project_installation_guide.md](project_installation_guide.md)**.
 
-### Option B: PowerShell Automated Setup (Existing Python 3.10+ & Git)
-If Python 3.10+ and Git are already installed:
-
-```powershell
-git clone https://github.com/burakmentesoglu/ESP32-Battery-EIS-Parameterization.git
-cd ESP32-Battery-EIS-Parameterization
-.\setup_env.ps1
-```
-
-### Option C: Manual Step-by-Step Installation (Windows / Linux / macOS)
+### Option B: Manual Step-by-Step Installation (Windows / Linux / macOS)
 
 ```bash
 # 1. Clone the repository
@@ -145,63 +139,39 @@ pio run -d firmware
 
 ## 4. How to Use the System
 
-### Step 1: Flash the Firmware to the ESP32
-Connect your ESP32 board via USB and run:
-
-```powershell
-.\flash_esp32.ps1
-# Or manually via PlatformIO:
-.\.venv\Scripts\pio.exe run -d firmware -t upload
-```
-*(Alternatively, open [`firmware/esp32_battery_pulse/esp32_battery_pulse.ino`](firmware/esp32_battery_pulse/esp32_battery_pulse.ino) in the **Arduino IDE**, select **ESP32 Dev Module**, and click **Upload**).*
-
-### Step 2: Run a Live Battery Pulse Measurement
-
-#### Option A: Unified All-in-One Desktop Studio GUI (Recommended — Double-Click)
-Double-click **`Run_Battery_GUI.bat`** (or `Desktop\apps\Battery-EIS\0_Battery_Pulse_GUI.bat`) to launch everything from a **single 4-tab application** (and on a fresh PC with no `.venv`, it automatically invokes `Easy_Setup_Wizard.bat` first):
+### Step 1: Launch the Unified All-in-One Desktop Studio GUI (Recommended)
+Double-click **[`Run_Battery_GUI.bat`](Run_Battery_GUI.bat)** in the project root to control the **entire workflow** from a single Dark/Light-mode 4-tab application:
 1. **Control & Measure:** COM port scan, live `OCV` probe, $R_{\text{ref}}$ input, live interactive square-wave $I(t)/V(t)$ diagram, and pulse trigger / offline simulation.
 2. **Results & Interpretation:** Plain-English Diagnostic Summary, 8 self-explanatory metric cards, and embedded 4-panel plots.
 3. **Calibration & System:** Check environment health, compile/flash ESP32 firmware, run offline ($20\,^\circ\text{C} \to 55\,^\circ\text{C}$) or real-data temperature/SoH calibration, and push `CAL` coefficients to ESP32 NVS.
 4. **Visual Guide & Wiring:** Drawn 3-wire breadboard diagram, parameter selection rules with 1-click presets, and parameter interpretation cards.
 
 ```powershell
-# Double-click Run_Battery_GUI.bat in File Explorer, or run:
+# Double-click Run_Battery_GUI.bat in File Explorer, or launch from terminal:
 .\Run_Battery_GUI.bat
-# Or via PowerShell / Python:
-.\launch_gui.ps1
+# Or via Python directly:
 .\.venv\Scripts\python.exe -m src.gui_app
 ```
 
-#### Option B: Command-Line Interface (CLI)
-Trigger the 8-second protocol ($2\text{ s}$ High-Z OCV $\to$ $1\text{ s}$ Pulse LOW $\to$ $5\text{ s}$ High-Z Relaxation) by specifying the reference resistor value $R_{\text{ref}}$ in Ohms:
+### Step 2: Optional Command-Line (CLI) Operations
+*(Only needed for headless scripting — all actions below are built into the Studio GUI above.)*
 
-```powershell
-# Example with a 470 Ohm reference resistor:
-.\run_pulse.ps1 -RRef 470
-
-# Example with a 330 Ohm resistor and a ground-truth temperature label (e.g. 25.0 °C):
-.\run_pulse.ps1 -RRef 330 -TempC 25.0
-```
-
-Or invoke the Python module directly with full CLI arguments:
-
-```powershell
-.\.venv\Scripts\python.exe -m src.acquire_pulse --port AUTO --r-ref 470 --temp-c 25.0 --soc-pct 80.0
-```
-
-### Step 3: Re-Analyze an Existing CSV File
-You can re-run parameter extraction, EIS FFT analysis, and DRT inversion on any previously recorded CSV file at any time:
-
-```powershell
-.\.venv\Scripts\python.exe -m src.extract_parameters path/to/pulse_YYYYMMDD_HHMMSS.csv --r-ref 470
-```
-
-### Step 4: Run Offline Simulation & Temperature Calibration Verification
-To test the entire pipeline without hardware connected (simulating a $20\,^\circ\text{C} \to 55\,^\circ\text{C}$ temperature sweep and training the polynomial & Scikit-Learn models):
-
-```powershell
-.\.venv\Scripts\python.exe -m src.simulate_and_verify
-```
+* **Flash Firmware via PlatformIO** *(or use [`firmware/esp32_battery_pulse/esp32_battery_pulse.ino`](firmware/esp32_battery_pulse/esp32_battery_pulse.ino) in Arduino IDE)*:
+  ```powershell
+  .\.venv\Scripts\pio.exe run -d firmware -t upload
+  ```
+* **Run Live Pulse via CLI:**
+  ```powershell
+  .\.venv\Scripts\python.exe -m src.acquire_pulse --port AUTO --r-ref 470 --temp-c 25.0 --soc-pct 80.0
+  ```
+* **Re-Analyze Existing CSV:**
+  ```powershell
+  .\.venv\Scripts\python.exe -m src.extract_parameters path/to/pulse_YYYYMMDD_HHMMSS.csv --r-ref 470
+  ```
+* **Offline 20 °C -> 55 °C Calibration Verification:**
+  ```powershell
+  .\.venv\Scripts\python.exe -m src.simulate_and_verify
+  ```
 
 ### How to Choose Square-Wave Pulse Parameters ($R_{\text{ref}}$, Timings & Sample Rate)
 
@@ -293,16 +263,12 @@ By applying a Fast Fourier Transform (`numpy.fft.rfft`) to the step-current exci
 
 ```text
 ESP32-Battery-EIS-Parameterization/
-├── Easy_Setup_Wizard.bat        # One-click Windows GUI setup, driver, build & flash wizard
-├── Run_Battery_GUI.bat          # Double-click Windows launcher for the Desktop Studio GUI (no console)
+├── Run_Battery_GUI.bat          # MAIN ENTRY POINT: Double-click to open the 4-tab Studio (or auto-run setup)
+├── Easy_Setup_Wizard.bat        # One-click Windows setup wizard (Python, drivers, libraries, firmware build)
 ├── project_installation_guide.md # Complete technical installation & troubleshooting guide
-├── config.json                  # Hardware pins (GPIO 25/34), R_ref, pulse timings, Serial/VISA settings
+├── README.md                    # Complete documentation, wiring & parameter reference guide
+├── config.json                  # Hardware pins (GPIO 25/34), R_ref, pulse timings, UI theme & Serial settings
 ├── requirements.txt             # Python package dependencies (scipy, impedance, scikit-learn, pyserial, platformio)
-├── setup_env.ps1                # PowerShell virtual environment & firmware build script
-├── launch_gui.ps1               # PowerShell Desktop Studio GUI launcher (Pulse trigger + Results viewer)
-├── flash_esp32.ps1              # One-click ESP32 firmware upload script
-├── run_pulse.ps1                # One-click pulse trigger & parameter extraction script
-├── README.md                    # Complete documentation, installation & parameter reference guide
 ├── firmware/
 │   ├── platformio.ini           # PlatformIO build configuration for ESP32
 │   ├── src/
@@ -311,7 +277,7 @@ ESP32-Battery-EIS-Parameterization/
 │       └── esp32_battery_pulse.ino # Arduino IDE compatible wrapper sketch
 └── src/
     ├── __init__.py
-    ├── gui_app.py               # Tkinter Desktop GUI (R_ref input, live OCV check, pulse trigger, results viewer)
+    ├── gui_app.py               # Unified 4-Tab Studio GUI (Dark/Light mode, Pulse, Results, Calibration & Wiring)
     ├── acquire_pulse.py         # PySerial & PyVISA automated pulse controller & waveform downloader
     ├── extract_parameters.py    # 1-RC, 2-RC, FFT EIS, DRT & Energetics extraction + 4-panel plotting
     ├── calibrate_model.py       # Polynomial (ESP32 NVS) & Scikit-Learn temperature/SoH calibration

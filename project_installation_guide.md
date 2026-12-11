@@ -13,7 +13,7 @@ The system combines embedded ESP32 firmware for microsecond-accurate tri-state p
 | :--- | :--- |
 | **C / C++ (Arduino-ESP32 Framework)** | ESP32 embedded firmware (`firmware/src/main.cpp`), tri-state GPIO load switching (`GPIO 25`), 12-bit ADC burst sampling (`GPIO 34`), RAM sample buffering, serial command parsing (`921600 baud`), and NVS flash calibration storage (`Preferences`). |
 | **Python (3.10 – 3.13)** | Host-side automation (`src/acquire_pulse.py`), Randles/EIS/DRT parameter extraction (`src/extract_parameters.py`), polynomial & Scikit-Learn calibration (`src/calibrate_model.py`), and offline synthetic verification (`src/simulate_and_verify.py`). |
-| **PowerShell & Batch (WinForms)** | One-click Windows GUI installer (`Easy_Setup_Wizard.bat`) and quick-start automation scripts (`setup_env.ps1`, `flash_esp32.ps1`, `run_pulse.ps1`). |
+| **PowerShell & Batch (WinForms)** | One-click Windows GUI installer (`Easy_Setup_Wizard.bat`) and single-click Studio launcher (`Run_Battery_GUI.bat`). |
 
 ### 1.2. Frameworks, Compilers & Toolchain
 * **Embedded Build System:** **PlatformIO Core (`pio` v6.1+)** running inside the isolated project `.venv`.
@@ -131,8 +131,9 @@ Verify all packages import cleanly:
    - `firmware\.pio\build\esp32dev\partitions.bin`
 
 2. **Connect your ESP32 via USB and flash it:**
+   Use Tab 3 (`3. Calibration & System -> Flash ESP32`) inside `Run_Battery_GUI.bat`, or run directly:
    ```powershell
-   .\flash_esp32.ps1
+   .\.venv\Scripts\pio.exe run -d firmware -t upload
    # Or specify a specific COM port:
    .\.venv\Scripts\pio.exe run -d firmware -t upload --upload-port COM9
    ```
@@ -153,15 +154,12 @@ Verify all packages import cleanly:
 Double-click **`Run_Battery_GUI.bat`** in the project root to control everything from **one 4-tab window** (Measure, Results & Plots, System Health / Firmware / Calibration, and Visual Wiring Guide). If `.venv` is not installed yet, it automatically launches `Easy_Setup_Wizard.bat` first:
 
 ```powershell
-# Recommended: Double-click Run_Battery_GUI.bat (or launch via PowerShell):
+# Recommended: Double-click Run_Battery_GUI.bat (or run via CLI):
 .\Run_Battery_GUI.bat
-.\launch_gui.ps1
+.\.venv\Scripts\python.exe -m src.gui_app
 
-# Or via CLI with a 470 Ohm reference resistor (COM port auto-detected):
-.\run_pulse.ps1 -RRef 470
-
-# Optionally record ground-truth temperature (e.g. 25.0 °C):
-.\run_pulse.ps1 -RRef 470 -TempC 25.0
+# Optional headless CLI measurement with a 470 Ohm reference resistor:
+.\.venv\Scripts\python.exe -m src.acquire_pulse --port AUTO --r-ref 470 --temp-c 25.0
 ```
 Each run creates a timestamped folder under `data/runs/run_YYYYMMDD_HHMMSS/` containing the enriched time-series `.csv`, frequency-domain `_eis_spectrum.csv`, `_drt.csv`, `_params.json`, and 4-panel `_plot.png`.
 
@@ -197,6 +195,6 @@ When you run `Easy_Setup_Wizard.bat`, five ready-to-use batch launchers are crea
    * **Cause 2:** The test cell is heavily depleted (e.g., a dead coin cell with $R_{\text{internal}} \gg R_{\text{ref}}$), causing terminal voltage to collapse below the ESP32 ADC's ~150 mV floor. Increase $R_{\text{ref}}$ (e.g. $1\,\text{k}\Omega - 4.7\,\text{k}\Omega$) or test with a fresh $1.5\text{ V}$ AA or $3.0\text{ V}$ CR2032 cell.
 3. **`PermissionError(13, 'Access is denied')` on COM Port:**
    * **Cause:** Another terminal or IDE serial monitor is keeping the COM port open.
-   * **Solution:** Close the serial monitor and re-run `.\run_pulse.ps1`.
+   * **Solution:** Close the serial monitor and retry inside `Run_Battery_GUI.bat` (or CLI).
 4. **PowerShell Blocks `.ps1` Scripts (`cannot be loaded because running scripts is disabled`):**
    * **Solution:** Run `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force` or use the `.bat` shortcuts created by `Easy_Setup_Wizard.bat`.
