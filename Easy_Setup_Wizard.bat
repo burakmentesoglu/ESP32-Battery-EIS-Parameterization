@@ -28,21 +28,49 @@ $ICON_FAIL    = [char]::ConvertFromUtf32(0x2716) # Heavy Cross
 $ICON_SKIP    = [char]::ConvertFromUtf32(0x2014) # Dash
 $ICON_FOLDER  = [char]::ConvertFromUtf32(0x1F4C1) # Folder
 
-# Color Palette (Modern Dark Slate Studio Theme - matches src/gui_app.py)
-$CLR_BG        = [System.Drawing.Color]::FromArgb(11, 17, 32)
-$CLR_SURFACE   = [System.Drawing.Color]::FromArgb(23, 32, 51)
-$CLR_ROW_ALT   = [System.Drawing.Color]::FromArgb(17, 25, 42)
-$CLR_ROW_RUN   = [System.Drawing.Color]::FromArgb(20, 45, 76)
-$CLR_ROW_FAIL  = [System.Drawing.Color]::FromArgb(56, 22, 28)
-$CLR_CARD      = [System.Drawing.Color]::FromArgb(30, 41, 59)
-$CLR_BORDER    = [System.Drawing.Color]::FromArgb(43, 57, 82)
-$CLR_TEXT      = [System.Drawing.Color]::FromArgb(248, 250, 252)
-$CLR_MUTED     = [System.Drawing.Color]::FromArgb(148, 163, 184)
-$CLR_BLUE      = [System.Drawing.Color]::FromArgb(56, 189, 248)
-$CLR_BLUE_DEEP = [System.Drawing.Color]::FromArgb(2, 132, 199)
-$CLR_GREEN     = [System.Drawing.Color]::FromArgb(34, 197, 94)
-$CLR_AMBER     = [System.Drawing.Color]::FromArgb(245, 158, 11)
-$CLR_RED       = [System.Drawing.Color]::FromArgb(239, 68, 68)
+$ICON_SUN      = [char]::ConvertFromUtf32(0x2600) # Sun
+$ICON_MOON    = [char]::ConvertFromUtf32(0x263E) # Crescent Moon
+
+$script:WizardTheme = "dark"
+function Set-PaletteGlobals {
+    param([string]$Mode)
+    if ($Mode -eq "light") {
+        $script:WizardTheme  = "light"
+        $script:CLR_BG        = [System.Drawing.Color]::FromArgb(241, 245, 249)
+        $script:CLR_SURFACE   = [System.Drawing.Color]::FromArgb(255, 255, 255)
+        $script:CLR_ROW_ALT   = [System.Drawing.Color]::FromArgb(248, 250, 252)
+        $script:CLR_ROW_RUN   = [System.Drawing.Color]::FromArgb(224, 242, 254)
+        $script:CLR_ROW_FAIL  = [System.Drawing.Color]::FromArgb(254, 226, 226)
+        $script:CLR_CARD      = [System.Drawing.Color]::FromArgb(226, 232, 240)
+        $script:CLR_BORDER    = [System.Drawing.Color]::FromArgb(203, 213, 225)
+        $script:CLR_TEXT      = [System.Drawing.Color]::FromArgb(15, 23, 42)
+        $script:CLR_MUTED     = [System.Drawing.Color]::FromArgb(100, 116, 139)
+        $script:CLR_BLUE      = [System.Drawing.Color]::FromArgb(2, 132, 199)
+        $script:CLR_BLUE_DEEP = [System.Drawing.Color]::FromArgb(3, 105, 161)
+        $script:CLR_GREEN     = [System.Drawing.Color]::FromArgb(22, 163, 74)
+        $script:CLR_AMBER     = [System.Drawing.Color]::FromArgb(217, 119, 6)
+        $script:CLR_RED       = [System.Drawing.Color]::FromArgb(220, 38, 38)
+        $script:CLR_CONSOLE   = [System.Drawing.Color]::FromArgb(248, 250, 252)
+    } else {
+        $script:WizardTheme  = "dark"
+        $script:CLR_BG        = [System.Drawing.Color]::FromArgb(11, 17, 32)
+        $script:CLR_SURFACE   = [System.Drawing.Color]::FromArgb(23, 32, 51)
+        $script:CLR_ROW_ALT   = [System.Drawing.Color]::FromArgb(17, 25, 42)
+        $script:CLR_ROW_RUN   = [System.Drawing.Color]::FromArgb(20, 45, 76)
+        $script:CLR_ROW_FAIL  = [System.Drawing.Color]::FromArgb(56, 22, 28)
+        $script:CLR_CARD      = [System.Drawing.Color]::FromArgb(30, 41, 59)
+        $script:CLR_BORDER    = [System.Drawing.Color]::FromArgb(43, 57, 82)
+        $script:CLR_TEXT      = [System.Drawing.Color]::FromArgb(248, 250, 252)
+        $script:CLR_MUTED     = [System.Drawing.Color]::FromArgb(148, 163, 184)
+        $script:CLR_BLUE      = [System.Drawing.Color]::FromArgb(56, 189, 248)
+        $script:CLR_BLUE_DEEP = [System.Drawing.Color]::FromArgb(2, 132, 199)
+        $script:CLR_GREEN     = [System.Drawing.Color]::FromArgb(34, 197, 94)
+        $script:CLR_AMBER     = [System.Drawing.Color]::FromArgb(245, 158, 11)
+        $script:CLR_RED       = [System.Drawing.Color]::FromArgb(239, 68, 68)
+        $script:CLR_CONSOLE   = [System.Drawing.Color]::FromArgb(9, 14, 26)
+    }
+}
+Set-PaletteGlobals -Mode "dark"
 
 # Default Paths & Repo Info
 $UserDesktop   = [Environment]::GetFolderPath("Desktop")
@@ -292,10 +320,22 @@ $lblTopEta = New-Object System.Windows.Forms.Label
 $lblTopEta.Text = "Est. time: --:--"
 $lblTopEta.Font = New-Object System.Drawing.Font("Consolas", 10, [System.Drawing.FontStyle]::Bold)
 $lblTopEta.ForeColor = $CLR_GREEN
-$lblTopEta.Location = New-Object System.Drawing.Point(625, 22)
-$lblTopEta.Size = New-Object System.Drawing.Size(215, 24)
+$lblTopEta.Location = New-Object System.Drawing.Point(520, 22)
+$lblTopEta.Size = New-Object System.Drawing.Size(200, 24)
 $lblTopEta.TextAlign = "MiddleRight"
 $headerPanel.Controls.Add($lblTopEta)
+
+$btnWizTheme = New-Object System.Windows.Forms.Button
+$btnWizTheme.Text = "$ICON_SUN Light"
+$btnWizTheme.Size = New-Object System.Drawing.Size(105, 28)
+$btnWizTheme.Location = New-Object System.Drawing.Point(735, 19)
+$btnWizTheme.FlatStyle = "Flat"
+$btnWizTheme.FlatAppearance.BorderColor = $CLR_BORDER
+$btnWizTheme.BackColor = $CLR_CARD
+$btnWizTheme.ForeColor = $CLR_TEXT
+$btnWizTheme.Font = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Bold)
+$btnWizTheme.Cursor = [System.Windows.Forms.Cursors]::Hand
+$headerPanel.Controls.Add($btnWizTheme)
 
 # Modern Bottom Footer
 $footerPanel = New-Object System.Windows.Forms.Panel
@@ -410,9 +450,12 @@ function New-StepTable {
         $container.Controls.Add($rowPanel)
         $rows += @{
             Panel = $rowPanel
+            RowIdx = $i
             DefaultBg = $rowPanel.BackColor
+            NumLabel = $lblNum
             StatusLabel = $lblSt
             NameLabel = $lblName
+            ExplainLabel = $lblExplain
             TimeLabel = $lblTime
         }
     }
@@ -1392,10 +1435,74 @@ $btnNext.Add_Click({
 })
 
 $btnCancel.Add_Click({ $form.Close() })
-$form.Add_Shown({ Run-PreFlightScan })
+
+function Set-WizardTheme {
+    param([string]$Mode)
+    Set-PaletteGlobals -Mode $Mode
+    $form.BackColor = $CLR_BG; $form.ForeColor = $CLR_TEXT
+    $headerPanel.BackColor = $CLR_SURFACE; $footerPanel.BackColor = $CLR_SURFACE
+    $headerAccent.BackColor = $CLR_BLUE_DEEP
+    $lblTitle.ForeColor = $CLR_TEXT; $lblSubtitle.ForeColor = $CLR_BLUE; $lblTopEta.ForeColor = $CLR_GREEN
+
+    $btnWizTheme.Text = if ($Mode -eq "light") { "$ICON_MOON Dark" } else { "$ICON_SUN Light" }
+    $btnWizTheme.BackColor = $CLR_CARD; $btnWizTheme.ForeColor = $CLR_TEXT; $btnWizTheme.FlatAppearance.BorderColor = $CLR_BORDER
+
+    $btnCancel.BackColor = $CLR_CARD; $btnCancel.ForeColor = $CLR_MUTED; $btnCancel.FlatAppearance.BorderColor = $CLR_BORDER
+    $btnSkip.BackColor = $CLR_CARD; $btnSkip.ForeColor = $CLR_TEXT; $btnSkip.FlatAppearance.BorderColor = $CLR_BORDER
+    if ($script:WizardStage -eq "FinishScreen") { $btnNext.BackColor = $CLR_GREEN } else { $btnNext.BackColor = $CLR_BLUE_DEEP }
+
+    $cardIntro.BackColor = $CLR_CARD; $lblIntro.ForeColor = $CLR_BLUE
+    $cardFolder.BackColor = $CLR_SURFACE; $lblFolderCap.ForeColor = $CLR_MUTED
+    $txtRepoPath.BackColor = $CLR_BG; $txtRepoPath.ForeColor = $CLR_TEXT
+    $btnBrowse.BackColor = $CLR_CARD; $btnBrowse.ForeColor = $CLR_TEXT; $btnBrowse.FlatAppearance.BorderColor = $CLR_BORDER
+    $lblScanHeader.ForeColor = $CLR_MUTED
+    $chkFlashBoards.ForeColor = $CLR_TEXT; $chkVsCode.ForeColor = $CLR_MUTED; $chkDryRun.ForeColor = $CLR_AMBER
+
+    $cardProg.BackColor = $CLR_SURFACE
+    $lblCurrentStepTitle.ForeColor = $CLR_TEXT; $lblPercentBig.ForeColor = $CLR_BLUE
+    $lblStepExplain.ForeColor = $CLR_BLUE; $lblSubStatus.ForeColor = $CLR_MUTED
+    $barTrack.BackColor = $CLR_BG; $barFill.BackColor = $CLR_BLUE
+    $lblElapsed.ForeColor = $CLR_MUTED; $lblRemaining.ForeColor = $CLR_AMBER; $lblStepCounter.ForeColor = $CLR_GREEN
+    $txtConsole.BackColor = $CLR_CONSOLE; $txtConsole.ForeColor = $CLR_MUTED
+
+    $cardDone.BackColor = $CLR_SURFACE; $lblFinishBanner.ForeColor = $CLR_GREEN; $lblFinishSub.ForeColor = $CLR_MUTED
+    $txtSummaryReport.BackColor = $CLR_BG; $txtSummaryReport.ForeColor = $CLR_TEXT
+    $chkLaunchGui.ForeColor = $CLR_GREEN; $chkOpenShortcuts.ForeColor = $CLR_TEXT
+
+    foreach ($tbl in @($tblPrecheck, $tblSteps)) {
+        $tbl.Container.BackColor = $CLR_SURFACE
+        foreach ($row in $tbl.Rows) {
+            $bg = if ($row.RowIdx % 2 -eq 1) { $CLR_ROW_ALT } else { $CLR_SURFACE }
+            $row.DefaultBg = $bg
+            $row.Panel.BackColor = $bg
+            $row.NumLabel.ForeColor = $CLR_MUTED
+            $row.NameLabel.ForeColor = $CLR_TEXT
+            $row.ExplainLabel.ForeColor = $CLR_MUTED
+            $row.TimeLabel.ForeColor = $CLR_MUTED
+        }
+    }
+    Run-PreFlightScan
+}
+
+$btnWizTheme.Add_Click({
+    $nextMode = if ($script:WizardTheme -eq "dark") { "light" } else { "dark" }
+    Set-WizardTheme -Mode $nextMode
+})
+
+$form.Add_Shown({
+    try {
+        $cfgFile = Join-Path $script:TargetRepoDir "config.json"
+        if (Test-Path $cfgFile) {
+            $cfgObj = Get-Content -LiteralPath $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($cfgObj.ui -and $cfgObj.ui.theme -eq "light") { Set-WizardTheme -Mode "light"; return }
+        }
+    } catch {}
+    Run-PreFlightScan
+})
 
 if ($env:WIZARD_ARGS -match "--syntax-check") {
-    Run-PreFlightScan
+    Set-WizardTheme -Mode "light"
+    Set-WizardTheme -Mode "dark"
     foreach ($s in $script:Steps) {
         Write-Host ("STEP_{0}_PREINSTALLED={1}_EST={2}s" -f $s.Index, $s.PreInstalled, $s.EstSec)
     }

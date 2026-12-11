@@ -43,33 +43,80 @@ RUNS_DIR = PROJECT_ROOT / "data" / "runs"
 VERIF_DIR = PROJECT_ROOT / "results" / "verification"
 CAL_DIR = PROJECT_ROOT / "results" / "calibration"
 
-# Refined Dark Slate Studio Palette
-BG_APP = "#0B1120"
-BG_HEADER = "#111827"
-BG_CARD = "#172033"
-BG_CARD_ALT = "#1E293B"
-BG_INPUT = "#090E1A"
-BORDER_SUBTLE = "#2B3952"
-BORDER_ACTIVE = "#38BDF8"
-FG_PRIMARY = "#F8FAFC"
-FG_SECONDARY = "#CBD5E1"
-FG_MUTED = "#94A3B8"
-ACCENT_BLUE = "#38BDF8"
-ACCENT_BLUE_DEEP = "#0284C7"
-ACCENT_GREEN = "#22C55E"
-ACCENT_GREEN_DEEP = "#16A34A"
-ACCENT_AMBER = "#F59E0B"
-ACCENT_RED = "#EF4444"
-ACCENT_PURPLE = "#A78BFA"
+THEMES: Dict[str, Dict[str, str]] = {
+    "dark": {
+        "bg_app": "#0B1120",
+        "bg_header": "#111827",
+        "bg_card": "#172033",
+        "bg_card_alt": "#1E293B",
+        "bg_input": "#090E1A",
+        "bg_diag": "#0F1F38",
+        "border_subtle": "#2B3952",
+        "border_diag": "#0284C7",
+        "fg_primary": "#F8FAFC",
+        "fg_secondary": "#CBD5E1",
+        "fg_muted": "#94A3B8",
+        "accent_blue": "#38BDF8",
+        "accent_blue_deep": "#0284C7",
+        "accent_blue_hover": "#0369A1",
+        "accent_green": "#22C55E",
+        "accent_green_deep": "#16A34A",
+        "fg_on_green": "#032010",
+        "fg_on_accent": "#FFFFFF",
+        "accent_amber": "#F59E0B",
+        "accent_red": "#EF4444",
+        "accent_purple": "#A78BFA",
+        "phase_bg0": "#0D1628",
+        "phase_bg1": "#122620",
+        "phase_bg2": "#16142B",
+        "wire_esp": "#162238",
+        "wire_res": "#241E38",
+        "wire_bat": "#122721",
+        "node_outline": "#FFFFFF",
+        "toggle_label": "☀ Light Mode",
+    },
+    "light": {
+        "bg_app": "#F1F5F9",
+        "bg_header": "#FFFFFF",
+        "bg_card": "#FFFFFF",
+        "bg_card_alt": "#E2E8F0",
+        "bg_input": "#F8FAFC",
+        "bg_diag": "#EFF6FF",
+        "border_subtle": "#CBD5E1",
+        "border_diag": "#38BDF8",
+        "fg_primary": "#0F172A",
+        "fg_secondary": "#334155",
+        "fg_muted": "#64748B",
+        "accent_blue": "#0284C7",
+        "accent_blue_deep": "#0369A1",
+        "accent_blue_hover": "#075985",
+        "accent_green": "#16A34A",
+        "accent_green_deep": "#15803D",
+        "fg_on_green": "#FFFFFF",
+        "fg_on_accent": "#FFFFFF",
+        "accent_amber": "#D97706",
+        "accent_red": "#DC2626",
+        "accent_purple": "#7C3AED",
+        "phase_bg0": "#F1F5F9",
+        "phase_bg1": "#DCFCE7",
+        "phase_bg2": "#F3E8FF",
+        "wire_esp": "#E0F2FE",
+        "wire_res": "#EDE9FE",
+        "wire_bat": "#DCFCE7",
+        "node_outline": "#0F172A",
+        "toggle_label": "☾ Dark Mode",
+    },
+}
 
 
 def load_config() -> Dict[str, Any]:
-    """Load hardware and protocol defaults from config.json."""
+    """Load hardware, protocol, and UI defaults from config.json."""
     default_cfg: Dict[str, Any] = {
         "hardware": {"r_ref_ohm": 470.0},
         "protocol": {"ocv_hold_sec": 2.0, "pulse_duration_sec": 1.0, "relax_sec": 5.0, "sample_rate_hz": 1000},
         "serial": {"port": "AUTO", "baud_rate": 921600, "timeout_sec": 15.0},
         "paths": {"runs_dir": "data/runs"},
+        "ui": {"theme": "dark"},
     }
     if not CONFIG_PATH.exists():
         return default_cfg
@@ -95,6 +142,14 @@ def save_r_ref_to_config(r_ref_ohm: float) -> None:
         json.dump(cfg, f, indent=2)
 
 
+def save_theme_to_config(theme_name: str) -> None:
+    """Persist UI color theme ('dark' or 'light') into config.json."""
+    cfg = load_config()
+    cfg.setdefault("ui", {})["theme"] = "light" if theme_name == "light" else "dark"
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+
+
 class BatteryPulseGUI:
     """Main desktop application controller."""
 
@@ -103,10 +158,14 @@ class BatteryPulseGUI:
         self.root.title("ESP32 Battery Pulse & EIS Parameterization Studio")
         self.root.geometry("1280x860")
         self.root.minsize(1080, 740)
-        self.root.configure(bg=BG_APP)
-
         self.cfg = load_config()
+        saved_theme = str(self.cfg.get("ui", {}).get("theme", "dark")).lower()
+        self.theme_name = "light" if saved_theme == "light" else "dark"
+        self._p = THEMES[self.theme_name]
+        self.root.configure(bg=self._p["bg_app"])
+
         self.ui_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+        self.log_history: List[str] = []
         self.is_busy = False
         self.port_map: Dict[str, str] = {"AUTO (Auto-Detect ESP32)": "AUTO"}
         self.run_map: Dict[str, Path] = {}
@@ -136,67 +195,115 @@ class BatteryPulseGUI:
     # Styling & State Variables
     # ------------------------------------------------------------------
     def _configure_styles(self) -> None:
+        p = self._p
         style = ttk.Style()
         try:
             style.theme_use("clam")
         except tk.TclError:
             pass
 
-        style.configure("TFrame", background=BG_APP)
-        style.configure("Card.TFrame", background=BG_CARD, relief="flat")
-        style.configure("TLabel", background=BG_CARD, foreground=FG_PRIMARY, font=("Segoe UI", 10))
-        style.configure("AppTitle.TLabel", background=BG_HEADER, foreground=FG_PRIMARY, font=("Segoe UI", 15, "bold"))
-        style.configure("AppSub.TLabel", background=BG_HEADER, foreground=FG_MUTED, font=("Segoe UI", 9))
-        style.configure("CardTitle.TLabel", background=BG_CARD, foreground=ACCENT_BLUE, font=("Segoe UI", 11, "bold"))
-        style.configure("CardSub.TLabel", background=BG_CARD, foreground=FG_MUTED, font=("Segoe UI", 9))
-        style.configure("Muted.TLabel", background=BG_CARD, foreground=FG_MUTED, font=("Segoe UI", 9))
-        style.configure("MetricTitle.TLabel", background=BG_INPUT, foreground=FG_MUTED, font=("Segoe UI", 8, "bold"))
-        style.configure("MetricVal.TLabel", background=BG_INPUT, foreground=FG_PRIMARY, font=("Segoe UI", 13, "bold"))
-        style.configure("MetricSub.TLabel", background=BG_INPUT, foreground=ACCENT_BLUE, font=("Segoe UI", 8))
-        style.configure("MetricExplain.TLabel", background=BG_INPUT, foreground=FG_MUTED, font=("Segoe UI", 8))
+        style.configure("TFrame", background=p["bg_app"])
+        style.configure("Card.TFrame", background=p["bg_card"], relief="flat")
+        style.configure("TLabel", background=p["bg_card"], foreground=p["fg_primary"], font=("Segoe UI", 10))
+        style.configure("AppTitle.TLabel", background=p["bg_header"], foreground=p["fg_primary"], font=("Segoe UI", 15, "bold"))
+        style.configure("AppSub.TLabel", background=p["bg_header"], foreground=p["fg_muted"], font=("Segoe UI", 9))
+        style.configure("CardTitle.TLabel", background=p["bg_card"], foreground=p["accent_blue"], font=("Segoe UI", 11, "bold"))
+        style.configure("CardSub.TLabel", background=p["bg_card"], foreground=p["fg_muted"], font=("Segoe UI", 9))
+        style.configure("Muted.TLabel", background=p["bg_card"], foreground=p["fg_muted"], font=("Segoe UI", 9))
+        style.configure("MetricTitle.TLabel", background=p["bg_input"], foreground=p["fg_muted"], font=("Segoe UI", 8, "bold"))
+        style.configure("MetricVal.TLabel", background=p["bg_input"], foreground=p["fg_primary"], font=("Segoe UI", 13, "bold"))
+        style.configure("MetricSub.TLabel", background=p["bg_input"], foreground=p["accent_blue"], font=("Segoe UI", 8))
+        style.configure("MetricExplain.TLabel", background=p["bg_input"], foreground=p["fg_muted"], font=("Segoe UI", 8))
 
-        style.configure("TNotebook", background=BG_APP, borderwidth=0, tabmargins=(0, 6, 0, 0))
+        style.configure("TNotebook", background=p["bg_app"], borderwidth=0, tabmargins=(0, 6, 0, 0))
         style.configure(
             "TNotebook.Tab",
-            background=BG_CARD,
-            foreground=FG_MUTED,
+            background=p["bg_card"],
+            foreground=p["fg_muted"],
             padding=(18, 9),
             font=("Segoe UI", 10, "bold"),
             borderwidth=0,
         )
         style.map(
             "TNotebook.Tab",
-            background=[("selected", ACCENT_BLUE_DEEP), ("active", BG_CARD_ALT)],
-            foreground=[("selected", "#FFFFFF"), ("active", FG_PRIMARY)],
+            background=[("selected", p["accent_blue_deep"]), ("active", p["bg_card_alt"])],
+            foreground=[("selected", p["tab_sel_fg"] if "tab_sel_fg" in p else "#FFFFFF"), ("active", p["fg_primary"])],
         )
 
         style.configure(
             "TCombobox",
-            fieldbackground=BG_INPUT,
-            background=BG_CARD_ALT,
-            foreground=FG_PRIMARY,
-            arrowcolor=FG_PRIMARY,
-            bordercolor=BORDER_SUBTLE,
+            fieldbackground=p["bg_input"],
+            background=p["bg_card_alt"],
+            foreground=p["fg_primary"],
+            arrowcolor=p["fg_primary"],
+            bordercolor=p["border_subtle"],
             padding=4,
         )
-        style.map("TCombobox", fieldbackground=[("readonly", BG_INPUT)], foreground=[("readonly", FG_PRIMARY)])
+        style.map("TCombobox", fieldbackground=[("readonly", p["bg_input"])], foreground=[("readonly", p["fg_primary"])])
 
         style.configure(
             "TCheckbutton",
-            background=BG_CARD,
-            foreground=FG_SECONDARY,
+            background=p["bg_card"],
+            foreground=p["fg_secondary"],
             font=("Segoe UI", 9),
         )
-        style.map("TCheckbutton", background=[("active", BG_CARD)])
+        style.map("TCheckbutton", background=[("active", p["bg_card"])])
 
         style.configure(
             "Blue.Horizontal.TProgressbar",
-            troughcolor=BG_INPUT,
-            background=ACCENT_BLUE,
-            bordercolor=BORDER_SUBTLE,
-            lightcolor=ACCENT_BLUE,
-            darkcolor=ACCENT_BLUE_DEEP,
+            troughcolor=p["bg_input"],
+            background=p["accent_blue"],
+            bordercolor=p["border_subtle"],
+            lightcolor=p["accent_blue"],
+            darkcolor=p["accent_blue_deep"],
         )
+
+    def set_theme(self, mode: str, persist: bool = True) -> None:
+        """Switch UI palette between 'dark' and 'light' without losing current state."""
+        new_mode = "light" if mode == "light" else "dark"
+        if new_mode == self.theme_name:
+            return
+        try:
+            active_tab = self.notebook.index("current")
+        except Exception:
+            active_tab = 0
+
+        self.theme_name = new_mode
+        self._p = THEMES[new_mode]
+        if persist:
+            save_theme_to_config(new_mode)
+
+        for child in list(self.root.winfo_children()):
+            child.destroy()
+
+        self.root.configure(bg=self._p["bg_app"])
+        self._configure_styles()
+        self._build_layout()
+        self.scan_ports(silent=True)
+        self.refresh_runs_list(select_run_dir=self.current_run_dir, select_latest=self.current_run_dir is None)
+        self.refresh_system_health()
+        if self._cal_pil_image is not None:
+            self._render_cal_plot_preview()
+        else:
+            self._load_existing_calibration()
+
+        if self.log_history:
+            self.txt_log.configure(state="normal")
+            self.txt_log.insert("end", "\n".join(self.log_history) + "\n")
+            self.txt_log.see("end")
+            self.txt_log.configure(state="disabled")
+
+        self._draw_protocol_canvas()
+        self._draw_wiring_diagram()
+        try:
+            self.notebook.select(active_tab)
+        except Exception:
+            pass
+        if self.is_busy:
+            self._set_busy(True)
+
+    def toggle_theme(self) -> None:
+        self.set_theme("light" if self.theme_name == "dark" else "dark")
 
     def _build_variables(self) -> None:
         hw = self.cfg.get("hardware", {})
@@ -287,39 +394,44 @@ class BatteryPulseGUI:
     # ------------------------------------------------------------------
     # Reusable Modern UI Primitives
     # ------------------------------------------------------------------
-    def _make_card(self, parent: tk.Widget, title: str, subtitle: Optional[str] = None, accent: str = ACCENT_BLUE) -> Tuple[tk.Frame, tk.Frame]:
-        outer = tk.Frame(parent, bg=BORDER_SUBTLE, padx=1, pady=1)
-        inner = tk.Frame(outer, bg=BG_CARD, padx=14, pady=11)
+    def _make_card(
+        self, parent: tk.Widget, title: str, subtitle: Optional[str] = None, accent: Optional[str] = None
+    ) -> Tuple[tk.Frame, tk.Frame]:
+        p = self._p
+        accent_clr = accent or p["accent_blue"]
+        outer = tk.Frame(parent, bg=p["border_subtle"], padx=1, pady=1)
+        inner = tk.Frame(outer, bg=p["bg_card"], padx=14, pady=11)
         inner.pack(fill="both", expand=True)
 
-        hdr = tk.Frame(inner, bg=BG_CARD)
+        hdr = tk.Frame(inner, bg=p["bg_card"])
         hdr.pack(fill="x", pady=(0, 8))
-        bar = tk.Frame(hdr, bg=accent, width=3, height=16)
+        bar = tk.Frame(hdr, bg=accent_clr, width=3, height=16)
         bar.pack(side="left", padx=(0, 8), fill="y")
-        title_col = tk.Frame(hdr, bg=BG_CARD)
+        title_col = tk.Frame(hdr, bg=p["bg_card"])
         title_col.pack(side="left", fill="x", expand=True)
         tk.Label(
-            title_col, text=title, bg=BG_CARD, fg=FG_PRIMARY, font=("Segoe UI", 11, "bold")
+            title_col, text=title, bg=p["bg_card"], fg=p["fg_primary"], font=("Segoe UI", 11, "bold")
         ).pack(anchor="w")
         if subtitle:
             tk.Label(
-                title_col, text=subtitle, bg=BG_CARD, fg=FG_MUTED, font=("Segoe UI", 9)
+                title_col, text=subtitle, bg=p["bg_card"], fg=p["fg_muted"], font=("Segoe UI", 9)
             ).pack(anchor="w")
 
         return outer, inner
 
     def _make_entry(self, parent: tk.Widget, var: tk.StringVar, width: int = 14, font_size: int = 10) -> tk.Entry:
+        p = self._p
         return tk.Entry(
             parent,
             textvariable=var,
             width=width,
-            bg=BG_INPUT,
-            fg=FG_PRIMARY,
-            insertbackground=FG_PRIMARY,
+            bg=p["bg_input"],
+            fg=p["fg_primary"],
+            insertbackground=p["fg_primary"],
             relief="flat",
             highlightthickness=1,
-            highlightbackground=BORDER_SUBTLE,
-            highlightcolor=ACCENT_BLUE,
+            highlightbackground=p["border_subtle"],
+            highlightcolor=p["accent_blue"],
             font=("Consolas", font_size, "bold" if font_size >= 12 else "normal"),
         )
 
@@ -328,22 +440,25 @@ class BatteryPulseGUI:
         parent: tk.Widget,
         text: str,
         cmd: Any,
-        bg: str = BG_CARD_ALT,
+        bg: Optional[str] = None,
         hover_bg: Optional[str] = None,
-        fg: str = FG_PRIMARY,
+        fg: Optional[str] = None,
         font: Tuple[Any, ...] = ("Segoe UI", 9, "bold"),
         padx: int = 12,
         pady: int = 6,
     ) -> tk.Button:
-        hover = hover_bg or ACCENT_BLUE_DEEP
+        p = self._p
+        bg_clr = bg or p["bg_card_alt"]
+        hover_clr = hover_bg or (p["accent_blue_hover"] if bg_clr == p["accent_blue_deep"] else p["border_subtle"])
+        fg_clr = fg or (p["fg_on_accent"] if bg_clr in (p["accent_blue_deep"], p["accent_green_deep"]) else p["fg_primary"])
         btn = tk.Button(
             parent,
             text=text,
             command=cmd,
-            bg=bg,
-            fg=fg,
-            activebackground=hover,
-            activeforeground=fg,
+            bg=bg_clr,
+            fg=fg_clr,
+            activebackground=hover_clr,
+            activeforeground=fg_clr,
             relief="flat",
             cursor="hand2",
             font=font,
@@ -351,19 +466,20 @@ class BatteryPulseGUI:
             pady=pady,
             bd=0,
         )
-        btn.bind("<Enter>", lambda _e: btn.configure(bg=hover) if str(btn["state"]) == "normal" else None)
-        btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
+        btn.bind("<Enter>", lambda _e: btn.configure(bg=hover_clr) if str(btn["state"]) == "normal" else None)
+        btn.bind("<Leave>", lambda _e: btn.configure(bg=bg_clr))
         return btn
 
     # ------------------------------------------------------------------
     # Top-Level Layout
     # ------------------------------------------------------------------
     def _build_layout(self) -> None:
-        header = tk.Frame(self.root, bg=BG_HEADER, padx=20, pady=12)
+        p = self._p
+        header = tk.Frame(self.root, bg=p["bg_header"], padx=20, pady=12)
         header.pack(fill="x")
-        tk.Frame(self.root, bg=BORDER_SUBTLE, height=1).pack(fill="x")
+        tk.Frame(self.root, bg=p["border_subtle"], height=1).pack(fill="x")
 
-        title_box = tk.Frame(header, bg=BG_HEADER)
+        title_box = tk.Frame(header, bg=p["bg_header"])
         title_box.pack(side="left", fill="x", expand=True)
         ttk.Label(title_box, text="ESP32 Battery Pulse & EIS Studio", style="AppTitle.TLabel").pack(anchor="w")
         ttk.Label(
@@ -372,15 +488,29 @@ class BatteryPulseGUI:
             style="AppSub.TLabel",
         ).pack(anchor="w", pady=(2, 0))
 
-        right_hdr = tk.Frame(header, bg=BG_HEADER)
+        right_hdr = tk.Frame(header, bg=p["bg_header"])
         right_hdr.pack(side="right")
+
+        self.btn_theme_toggle = self._make_btn(
+            right_hdr,
+            p["toggle_label"],
+            self.toggle_theme,
+            bg=p["bg_card_alt"],
+            hover_bg=p["border_subtle"],
+            fg=p["fg_primary"],
+            font=("Segoe UI", 9, "bold"),
+            padx=11,
+            pady=5,
+        )
+        self.btn_theme_toggle.pack(side="left", padx=(0, 8))
+
         self._make_btn(
             right_hdr,
             "? Wiring & Guide",
             lambda: self.notebook.select(self.tab_guide),
-            bg=BG_CARD_ALT,
-            hover_bg=BORDER_SUBTLE,
-            fg=ACCENT_BLUE,
+            bg=p["bg_card_alt"],
+            hover_bg=p["border_subtle"],
+            fg=p["accent_blue"],
             font=("Segoe UI", 9, "bold"),
             padx=11,
             pady=5,
@@ -389,24 +519,24 @@ class BatteryPulseGUI:
         self.lbl_conn_badge = tk.Label(
             right_hdr,
             text="● READY",
-            bg=BG_CARD,
-            fg=ACCENT_GREEN,
+            bg=p["bg_card"],
+            fg=p["accent_green"],
             font=("Segoe UI", 9, "bold"),
             padx=13,
             pady=6,
             relief="flat",
             highlightthickness=1,
-            highlightbackground=BORDER_SUBTLE,
+            highlightbackground=p["border_subtle"],
         )
         self.lbl_conn_badge.pack(side="left")
 
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=16, pady=(4, 14))
 
-        self.tab_control = tk.Frame(self.notebook, bg=BG_APP)
-        self.tab_results = tk.Frame(self.notebook, bg=BG_APP)
-        self.tab_system = tk.Frame(self.notebook, bg=BG_APP)
-        self.tab_guide = tk.Frame(self.notebook, bg=BG_APP)
+        self.tab_control = tk.Frame(self.notebook, bg=p["bg_app"])
+        self.tab_results = tk.Frame(self.notebook, bg=p["bg_app"])
+        self.tab_system = tk.Frame(self.notebook, bg=p["bg_app"])
+        self.tab_guide = tk.Frame(self.notebook, bg=p["bg_app"])
         self.notebook.add(self.tab_control, text="  1. Control & Measure  ")
         self.notebook.add(self.tab_results, text="  2. Results & Interpretation  ")
         self.notebook.add(self.tab_system, text="  3. Calibration & System  ")
@@ -421,16 +551,17 @@ class BatteryPulseGUI:
     # Tab 1: Control & Measure
     # ------------------------------------------------------------------
     def _build_control_tab(self) -> None:
-        container = tk.Frame(self.tab_control, bg=BG_APP, pady=10)
+        p = self._p
+        container = tk.Frame(self.tab_control, bg=p["bg_app"], pady=10)
         container.pack(fill="both", expand=True)
         container.columnconfigure(0, weight=5, uniform="col")
         container.columnconfigure(1, weight=6, uniform="col")
         container.rowconfigure(0, weight=1)
 
-        left_col = tk.Frame(container, bg=BG_APP)
+        left_col = tk.Frame(container, bg=p["bg_app"])
         left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
 
-        right_col = tk.Frame(container, bg=BG_APP)
+        right_col = tk.Frame(container, bg=p["bg_app"])
         right_col.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
 
         # --- Card 1: Hardware / COM Port ---
@@ -438,25 +569,25 @@ class BatteryPulseGUI:
             left_col,
             "1. ESP32 Hardware Link",
             "Auto-detect USB-UART bridge, check resting voltage (OCV), or upload firmware",
-            accent=ACCENT_BLUE,
+            accent=p["accent_blue"],
         )
         c_hw_out.pack(fill="x", pady=(0, 9))
 
-        row_port = tk.Frame(c_hw, bg=BG_CARD)
+        row_port = tk.Frame(c_hw, bg=p["bg_card"])
         row_port.pack(fill="x", pady=(0, 8))
         ttk.Label(row_port, text="COM Port:").pack(side="left")
         self.cmb_port = ttk.Combobox(row_port, textvariable=self.var_port, state="readonly", width=32)
         self.cmb_port.pack(side="left", padx=8, fill="x", expand=True)
-        self._make_btn(row_port, "Scan", lambda: self.scan_ports(silent=False), bg=BG_CARD_ALT).pack(side="left")
+        self._make_btn(row_port, "Scan", lambda: self.scan_ports(silent=False), bg=p["bg_card_alt"]).pack(side="left")
 
-        row_hw_btns = tk.Frame(c_hw, bg=BG_CARD)
+        row_hw_btns = tk.Frame(c_hw, bg=p["bg_card"])
         row_hw_btns.pack(fill="x")
         self._make_btn(
-            row_hw_btns, "Check OCV / Ping", self.on_check_ocv, bg=ACCENT_BLUE_DEEP, hover_bg="#0369A1"
+            row_hw_btns, "Check OCV / Ping", self.on_check_ocv, bg=p["accent_blue_deep"], hover_bg=p["accent_blue_hover"], fg=p["fg_on_accent"]
         ).pack(side="left", padx=(0, 8))
-        self._make_btn(row_hw_btns, "Flash Firmware", self.on_flash_firmware, bg=BG_CARD_ALT).pack(side="left")
+        self._make_btn(row_hw_btns, "Flash Firmware", self.on_flash_firmware, bg=p["bg_card_alt"]).pack(side="left")
         tk.Label(
-            row_hw_btns, textvariable=self.var_ocv_live, bg=BG_CARD, fg=ACCENT_BLUE, font=("Consolas", 9, "bold")
+            row_hw_btns, textvariable=self.var_ocv_live, bg=p["bg_card"], fg=p["accent_blue"], font=("Consolas", 9, "bold")
         ).pack(side="right")
 
         # --- Card 2: Reference Resistor & Cell Conditions ---
@@ -464,11 +595,11 @@ class BatteryPulseGUI:
             left_col,
             "2. Reference Resistor (R_ref) & Cell Info",
             "Sets pulse load current I = V / R_ref (keep <= 40 mA on ESP32 GPIO 25, cell <= 3.3V)",
-            accent=ACCENT_GREEN,
+            accent=p["accent_green"],
         )
         c_ref_out.pack(fill="x", pady=(0, 9))
 
-        row_rref = tk.Frame(c_ref, bg=BG_CARD)
+        row_rref = tk.Frame(c_ref, bg=p["bg_card"])
         row_rref.pack(fill="x", pady=(0, 5))
         ttk.Label(row_rref, text="R_ref (Ohms):", font=("Segoe UI", 10, "bold")).pack(side="left")
         self.ent_r_ref = self._make_entry(row_rref, self.var_r_ref, width=10, font_size=13)
@@ -476,10 +607,10 @@ class BatteryPulseGUI:
         ttk.Checkbutton(row_rref, text="Save as default", variable=self.var_save_cfg).pack(side="left")
 
         tk.Label(
-            c_ref, textvariable=self.var_r_ref_hint, bg=BG_CARD, fg=FG_SECONDARY, font=("Segoe UI", 9), anchor="w"
+            c_ref, textvariable=self.var_r_ref_hint, bg=p["bg_card"], fg=p["fg_secondary"], font=("Segoe UI", 9), anchor="w"
         ).pack(fill="x", pady=(0, 7))
 
-        row_presets = tk.Frame(c_ref, bg=BG_CARD)
+        row_presets = tk.Frame(c_ref, bg=p["bg_card"])
         row_presets.pack(fill="x", pady=(0, 8))
         ttk.Label(row_presets, text="Presets:", style="Muted.TLabel").pack(side="left", padx=(0, 6))
         for val, label in [("100", "100Ω AA"), ("220", "220Ω Coin"), ("330", "330Ω"), ("470", "470Ω CR2032"), ("990", "990Ω")]:
@@ -487,15 +618,15 @@ class BatteryPulseGUI:
                 row_presets,
                 label,
                 lambda v=val: self.var_r_ref.set(v),
-                bg=BG_INPUT,
-                hover_bg=BG_CARD_ALT,
-                fg=ACCENT_BLUE,
+                bg=p["bg_input"],
+                hover_bg=p["bg_card_alt"],
+                fg=p["accent_blue"],
                 font=("Segoe UI", 8, "bold"),
                 padx=8,
                 pady=3,
             ).pack(side="left", padx=2)
 
-        row_meta = tk.Frame(c_ref, bg=BG_CARD)
+        row_meta = tk.Frame(c_ref, bg=p["bg_card"])
         row_meta.pack(fill="x")
         ttk.Label(row_meta, text="Temperature (°C, opt):").pack(side="left")
         self._make_entry(row_meta, self.var_temp_c, width=7).pack(side="left", padx=(6, 16), ipady=2)
@@ -507,11 +638,11 @@ class BatteryPulseGUI:
             left_col,
             "3. Square-Wave Current Protocol & Live Waveform Preview",
             "3-Phase sequence: Phase 0 High-Z (V_OCV) -> Phase 1 Load LOW (Rs/RC) -> Phase 2 Recovery (2-RC/DRT)",
-            accent=ACCENT_PURPLE,
+            accent=p["accent_purple"],
         )
         c_proto_out.pack(fill="both", expand=True)
 
-        grid_p = tk.Frame(c_proto, bg=BG_CARD)
+        grid_p = tk.Frame(c_proto, bg=p["bg_card"])
         grid_p.pack(fill="x")
         specs = [
             ("OCV Hold (s):", self.var_ocv_s, 0, 0),
@@ -524,7 +655,7 @@ class BatteryPulseGUI:
             self._make_entry(grid_p, var, width=8).grid(row=r, column=c + 1, sticky="w", padx=(0, 16), pady=3, ipady=2)
 
         self.proto_canvas = tk.Canvas(
-            c_proto, bg=BG_INPUT, height=165, highlightthickness=1, highlightbackground=BORDER_SUBTLE
+            c_proto, bg=p["bg_input"], height=165, highlightthickness=1, highlightbackground=p["border_subtle"]
         )
         self.proto_canvas.pack(fill="both", expand=True, pady=(8, 6))
         self.proto_canvas.bind("<Configure>", lambda _e: self._draw_protocol_canvas())
@@ -536,7 +667,7 @@ class BatteryPulseGUI:
             right_col,
             "4. Run Pulse Measurement or Offline Demo",
             "Automatically extracts 1-RC, 2-RC, FFT EIS, DRT & Energetics and opens Results",
-            accent=ACCENT_GREEN,
+            accent=p["accent_green"],
         )
         c_run_out.pack(fill="x", pady=(0, 9))
 
@@ -544,31 +675,32 @@ class BatteryPulseGUI:
             c_run,
             "▶  SEND SQUARE-WAVE PULSE & EXTRACT PARAMETERS",
             self.on_run_pulse,
-            bg=ACCENT_GREEN,
-            hover_bg=ACCENT_GREEN_DEEP,
-            fg="#032010",
+            bg=p["accent_green"],
+            hover_bg=p["accent_green_deep"],
+            fg=p["fg_on_green"],
             font=("Segoe UI", 11, "bold"),
             padx=16,
             pady=12,
         )
         self.btn_run_pulse.pack(fill="x", pady=(0, 9))
 
-        row_alt = tk.Frame(c_run, bg=BG_CARD)
+        row_alt = tk.Frame(c_run, bg=p["bg_card"])
         row_alt.pack(fill="x", pady=(0, 8))
         self.btn_sim = self._make_btn(
             row_alt,
             "Simulate Pulse (No Hardware Needed)",
             self.on_run_simulation,
-            bg=ACCENT_BLUE_DEEP,
-            hover_bg="#0369A1",
+            bg=p["accent_blue_deep"],
+            hover_bg=p["accent_blue_hover"],
+            fg=p["fg_on_accent"],
         )
         self.btn_sim.pack(side="left", padx=(0, 8), fill="x", expand=True)
         self.btn_csv = self._make_btn(
             row_alt,
             "Analyze Existing CSV...",
             self.on_analyze_csv,
-            bg=BG_CARD_ALT,
-            hover_bg=BORDER_SUBTLE,
+            bg=p["bg_card_alt"],
+            hover_bg=p["border_subtle"],
         )
         self.btn_csv.pack(side="left", fill="x", expand=True)
 
@@ -593,21 +725,21 @@ class BatteryPulseGUI:
             right_col,
             "5. Live Telemetry & Extraction Log",
             "Real-time serial handshake, sample counts, and fitted circuit output",
-            accent=ACCENT_AMBER,
+            accent=p["accent_amber"],
         )
         c_log_out.pack(fill="both", expand=True)
 
         self.txt_log = scrolledtext.ScrolledText(
             c_log,
-            bg=BG_INPUT,
-            fg=FG_SECONDARY,
-            insertbackground=FG_PRIMARY,
+            bg=p["bg_input"],
+            fg=p["fg_secondary"],
+            insertbackground=p["fg_primary"],
             relief="flat",
             font=("Consolas", 9),
             wrap="word",
             height=13,
             highlightthickness=1,
-            highlightbackground=BORDER_SUBTLE,
+            highlightbackground=p["border_subtle"],
         )
         self.txt_log.pack(fill="both", expand=True)
         self.txt_log.configure(state="disabled")
@@ -616,6 +748,7 @@ class BatteryPulseGUI:
         c = self.proto_canvas
         if c is None:
             return
+        p = self._p
         w = max(c.winfo_width(), 440)
         h = max(c.winfo_height(), 155)
         c.delete("all")
@@ -641,30 +774,24 @@ class BatteryPulseGUI:
 
         x0, x1, x2, x3 = x_at(0.0), x_at(ocv_s), x_at(ocv_s + pulse_s), x_at(total_s)
 
-        # Split vertically: Top = Applied Current I(t), Bottom = Voltage Response V(t)
         i_top, i_bot = 22, int(h * 0.43)
         v_top, v_bot = int(h * 0.56), h - 22
 
-        # Phase background shading
-        c.create_rectangle(x0, i_top - 4, x1, v_bot, fill="#0D1628", outline="")
-        c.create_rectangle(x1, i_top - 4, x2, v_bot, fill="#122620", outline="")
-        c.create_rectangle(x2, i_top - 4, x3, v_bot, fill="#16142B", outline="")
+        c.create_rectangle(x0, i_top - 4, x1, v_bot, fill=p["phase_bg0"], outline="")
+        c.create_rectangle(x1, i_top - 4, x2, v_bot, fill=p["phase_bg1"], outline="")
+        c.create_rectangle(x2, i_top - 4, x3, v_bot, fill=p["phase_bg2"], outline="")
 
-        # Phase boundaries
         for xv in (x1, x2):
-            c.create_line(xv, i_top - 4, xv, v_bot, fill=BORDER_SUBTLE, dash=(3, 3))
+            c.create_line(xv, i_top - 4, xv, v_bot, fill=p["border_subtle"], dash=(3, 3))
 
-        # Titles for top & bottom waveforms
-        c.create_text(8, (i_top + i_bot) // 2, text="I(t)\nLoad", fill=ACCENT_GREEN, font=("Consolas", 8, "bold"), anchor="w")
-        c.create_text(8, (v_top + v_bot) // 2, text="V(t)\nBat", fill=ACCENT_BLUE, font=("Consolas", 8, "bold"), anchor="w")
+        c.create_text(8, (i_top + i_bot) // 2, text="I(t)\nLoad", fill=p["accent_green"], font=("Consolas", 8, "bold"), anchor="w")
+        c.create_text(8, (v_top + v_bot) // 2, text="V(t)\nBat", fill=p["accent_blue"], font=("Consolas", 8, "bold"), anchor="w")
 
-        # Applied Square-Wave Current I(t)
         i_y0 = i_bot - 4
         i_y1 = i_top + 6
-        c.create_line(x0, i_y0, x1, i_y0, x1, i_y1, x2, i_y1, x2, i_y0, x3, i_y0, fill=ACCENT_GREEN, width=2.5)
-        c.create_text((x1 + x2) / 2, i_y1 - 8, text=f"~{i_est_ma:.1f} mA", fill=ACCENT_GREEN, font=("Consolas", 8, "bold"))
+        c.create_line(x0, i_y0, x1, i_y0, x1, i_y1, x2, i_y1, x2, i_y0, x3, i_y0, fill=p["accent_green"], width=2.5)
+        c.create_text((x1 + x2) / 2, i_y1 - 8, text=f"~{i_est_ma:.1f} mA", fill=p["accent_green"], font=("Consolas", 8, "bold"))
 
-        # Battery Terminal Voltage V(t) with vertical Ohmic drop + exponential RC + recovery
         v_hi = v_top + 6
         v_0plus = v_top + int((v_bot - v_top) * 0.36)
         v_low = v_bot - 6
@@ -675,7 +802,6 @@ class BatteryPulseGUI:
             xk = x1 + frac * (x2 - x1)
             yk = v_low - (v_low - v_0plus) * math.exp(-3.2 * frac)
             pts.extend([xk, yk])
-        # Recovery jump + 2-RC exponential relaxation
         v_rec_jump = v_low - (v_low - v_hi) * 0.30
         pts.extend([x2, v_rec_jump])
         steps_r = 28
@@ -684,39 +810,37 @@ class BatteryPulseGUI:
             xk = x2 + frac * (x3 - x2)
             yk = v_hi + (v_rec_jump - v_hi) * math.exp(-3.0 * frac)
             pts.extend([xk, yk])
-        c.create_line(*pts, fill=ACCENT_BLUE, width=2.3, smooth=False)
+        c.create_line(*pts, fill=p["accent_blue"], width=2.3, smooth=False)
 
-        # Callouts explaining what happens visually
-        c.create_text((x0 + x1) / 2, 10, text=f"Phase 0: High-Z ({ocv_s:g}s)", fill=FG_MUTED, font=("Segoe UI", 8, "bold"))
-        c.create_text((x1 + x2) / 2, 10, text=f"Pulse ({pulse_s:g}s)", fill=ACCENT_GREEN, font=("Segoe UI", 8, "bold"))
-        c.create_text((x2 + x3) / 2, 10, text=f"Phase 2: Relax ({relax_s:g}s)", fill=ACCENT_PURPLE, font=("Segoe UI", 8, "bold"))
+        c.create_text((x0 + x1) / 2, 10, text=f"Phase 0: High-Z ({ocv_s:g}s)", fill=p["fg_muted"], font=("Segoe UI", 8, "bold"))
+        c.create_text((x1 + x2) / 2, 10, text=f"Pulse ({pulse_s:g}s)", fill=p["accent_green"], font=("Segoe UI", 8, "bold"))
+        c.create_text((x2 + x3) / 2, 10, text=f"Phase 2: Relax ({relax_s:g}s)", fill=p["accent_purple"], font=("Segoe UI", 8, "bold"))
 
-        c.create_text(x1 + 4, (v_hi + v_0plus) / 2, text="R_s drop", fill=ACCENT_AMBER, font=("Consolas", 8, "bold"), anchor="w")
-        c.create_text((x2 + x3) / 2, v_bot - 8, text="2-RC Recovery -> R_ct, C_dl, DRT", fill=FG_MUTED, font=("Segoe UI", 8))
+        c.create_text(x1 + 4, (v_hi + v_0plus) / 2, text="R_s drop", fill=p["accent_amber"], font=("Consolas", 8, "bold"), anchor="w")
+        c.create_text((x2 + x3) / 2, v_bot - 8, text="2-RC Recovery -> R_ct, C_dl, DRT", fill=p["fg_muted"], font=("Segoe UI", 8))
 
-        # Bottom time axis
-        c.create_text(x0, h - 8, text="0s", fill=FG_MUTED, font=("Consolas", 8))
-        c.create_text(x1, h - 8, text=f"{ocv_s:g}s", fill=FG_MUTED, font=("Consolas", 8))
-        c.create_text(x2, h - 8, text=f"{ocv_s + pulse_s:g}s", fill=FG_MUTED, font=("Consolas", 8))
-        c.create_text(x3 - 4, h - 8, text=f"{total_s:g}s", fill=FG_MUTED, font=("Consolas", 8), anchor="e")
+        c.create_text(x0, h - 8, text="0s", fill=p["fg_muted"], font=("Consolas", 8))
+        c.create_text(x1, h - 8, text=f"{ocv_s:g}s", fill=p["fg_muted"], font=("Consolas", 8))
+        c.create_text(x2, h - 8, text=f"{ocv_s + pulse_s:g}s", fill=p["fg_muted"], font=("Consolas", 8))
+        c.create_text(x3 - 4, h - 8, text=f"{total_s:g}s", fill=p["fg_muted"], font=("Consolas", 8), anchor="e")
 
     # ------------------------------------------------------------------
     # Tab 2: Results & Interpretation
     # ------------------------------------------------------------------
     def _build_results_tab(self) -> None:
-        container = tk.Frame(self.tab_results, bg=BG_APP, pady=10)
+        p = self._p
+        container = tk.Frame(self.tab_results, bg=p["bg_app"], pady=10)
         container.pack(fill="both", expand=True)
 
-        # Top toolbar
         top_out, top_bar = self._make_card(
             container,
             "Run History & Export Controls",
             "Browse saved tests in data/runs/ or open full-resolution files directly",
-            accent=ACCENT_BLUE,
+            accent=p["accent_blue"],
         )
         top_out.pack(fill="x", pady=(0, 8))
 
-        row_top = tk.Frame(top_bar, bg=BG_CARD)
+        row_top = tk.Frame(top_bar, bg=p["bg_card"])
         row_top.pack(fill="x")
         ttk.Label(row_top, text="Saved Run:").pack(side="left")
         self.cmb_runs = ttk.Combobox(row_top, textvariable=self.var_run_select, state="readonly", width=34)
@@ -724,9 +848,9 @@ class BatteryPulseGUI:
         self.cmb_runs.bind("<<ComboboxSelected>>", lambda _e: self.on_select_run())
 
         self._make_btn(row_top, "Refresh", lambda: self.refresh_runs_list(select_latest=False)).pack(side="left", padx=(0, 8))
-        self._make_btn(row_top, "Open Full-Res Plot", self.on_open_plot, bg=ACCENT_BLUE_DEEP, hover_bg="#0369A1").pack(
-            side="left", padx=(0, 6)
-        )
+        self._make_btn(
+            row_top, "Open Full-Res Plot", self.on_open_plot, bg=p["accent_blue_deep"], hover_bg=p["accent_blue_hover"], fg=p["fg_on_accent"]
+        ).pack(side="left", padx=(0, 6))
         self._make_btn(row_top, "Open Run Folder", self.on_open_folder).pack(side="left", padx=(0, 6))
         self._make_btn(row_top, "Open JSON", self.on_open_json).pack(side="left", padx=(0, 6))
         self._make_btn(row_top, "Analyze CSV...", self.on_analyze_csv).pack(side="right")
@@ -734,46 +858,46 @@ class BatteryPulseGUI:
         ttk.Label(top_bar, textvariable=self.var_run_meta, style="Muted.TLabel").pack(anchor="w", pady=(6, 0))
 
         # Plain-English Diagnostic Summary Banner
-        diag_outer = tk.Frame(container, bg=ACCENT_BLUE_DEEP, padx=1, pady=1)
+        diag_outer = tk.Frame(container, bg=p["border_diag"], padx=1, pady=1)
         diag_outer.pack(fill="x", pady=(0, 8))
-        diag_inner = tk.Frame(diag_outer, bg="#0F1F38", padx=12, pady=8)
+        diag_inner = tk.Frame(diag_outer, bg=p["bg_diag"], padx=12, pady=8)
         diag_inner.pack(fill="x")
         tk.Label(
-            diag_inner, text="DIAGNOSTIC SUMMARY:", bg="#0F1F38", fg=ACCENT_BLUE, font=("Segoe UI", 9, "bold")
+            diag_inner, text="DIAGNOSTIC SUMMARY:", bg=p["bg_diag"], fg=p["accent_blue"], font=("Segoe UI", 9, "bold")
         ).pack(side="left", padx=(0, 8))
         tk.Label(
             diag_inner,
             textvariable=self.var_diag_summary,
-            bg="#0F1F38",
-            fg=FG_PRIMARY,
+            bg=p["bg_diag"],
+            fg=p["fg_primary"],
             font=("Segoe UI", 9),
             anchor="w",
         ).pack(side="left", fill="x", expand=True)
 
         # Self-Explanatory Metric Cards Grid (2 rows x 4 columns)
-        metrics_frame = tk.Frame(container, bg=BG_APP)
+        metrics_frame = tk.Frame(container, bg=p["bg_app"])
         metrics_frame.pack(fill="x", pady=(0, 8))
         for col_idx in range(4):
             metrics_frame.columnconfigure(col_idx, weight=1, uniform="mcol")
 
         self.metric_vars: Dict[str, Tuple[tk.StringVar, tk.StringVar]] = {}
         card_defs = [
-            ("v_ocv", "OPEN-CIRCUIT VOLTAGE (V_OCV)", "Resting potential -> State of Charge (SoC)", ACCENT_BLUE),
-            ("i_pulse", "MEAN PULSE CURRENT (I_pulse)", "Controlled square-wave draw via R_ref", ACCENT_GREEN),
-            ("r_s", "OHMIC RESISTANCE (R_s)", "Instant drop -> Core temperature & contacts", ACCENT_AMBER),
-            ("r_ct", "CHARGE-TRANSFER (R_ct)", "Kinetic arc -> Electrode aging & SoH", ACCENT_RED),
-            ("c_dl", "DOUBLE-LAYER CAP (C_dl)", "Surface area & electrolyte pore wetting", ACCENT_PURPLE),
-            ("two_rc", "2-RC RELAXATION (τ₁ / τ₂)", "Fast SEI surface vs. slow ion diffusion", ACCENT_BLUE),
-            ("eis", "EIS NYQUIST FIT (R₀ / R₁)", "Harmonic FFT Z(f) & peak phase freq", ACCENT_GREEN),
-            ("energy", "PULSE CHARGE & POWER", "Delivered mC / mJ & peak matched P_max", ACCENT_AMBER),
+            ("v_ocv", "OPEN-CIRCUIT VOLTAGE (V_OCV)", "Resting potential -> State of Charge (SoC)", p["accent_blue"]),
+            ("i_pulse", "MEAN PULSE CURRENT (I_pulse)", "Controlled square-wave draw via R_ref", p["accent_green"]),
+            ("r_s", "OHMIC RESISTANCE (R_s)", "Instant drop -> Core temperature & contacts", p["accent_amber"]),
+            ("r_ct", "CHARGE-TRANSFER (R_ct)", "Kinetic arc -> Electrode aging & SoH", p["accent_red"]),
+            ("c_dl", "DOUBLE-LAYER CAP (C_dl)", "Surface area & electrolyte pore wetting", p["accent_purple"]),
+            ("two_rc", "2-RC RELAXATION (τ₁ / τ₂)", "Fast SEI surface vs. slow ion diffusion", p["accent_blue"]),
+            ("eis", "EIS NYQUIST FIT (R₀ / R₁)", "Harmonic FFT Z(f) & peak phase freq", p["accent_green"]),
+            ("energy", "PULSE CHARGE & POWER", "Delivered mC / mJ & peak matched P_max", p["accent_amber"]),
         ]
         for idx, (key, title, explain, accent_clr) in enumerate(card_defs):
             r, c = divmod(idx, 4)
-            outer = tk.Frame(metrics_frame, bg=BORDER_SUBTLE, padx=1, pady=1)
+            outer = tk.Frame(metrics_frame, bg=p["border_subtle"], padx=1, pady=1)
             outer.grid(row=r, column=c, sticky="nsew", padx=4, pady=4)
             top_strip = tk.Frame(outer, bg=accent_clr, height=2)
             top_strip.pack(fill="x")
-            box = tk.Frame(outer, bg=BG_INPUT, padx=10, pady=7)
+            box = tk.Frame(outer, bg=p["bg_input"], padx=10, pady=7)
             box.pack(fill="both", expand=True)
             v_main = tk.StringVar(value="--")
             v_sub = tk.StringVar(value="--")
@@ -788,15 +912,15 @@ class BatteryPulseGUI:
             container,
             "4-Panel Diagnostic Plot Preview",
             "Panel 1: V(t) & R_s/RC Fit | Panel 2: 2-RC Relaxation | Panel 3: Nyquist & Bode EIS | Panel 4: DRT Fingerprint (click to enlarge)",
-            accent=ACCENT_PURPLE,
+            accent=p["accent_purple"],
         )
         plot_out.pack(fill="both", expand=True)
 
         self.lbl_plot = tk.Label(
             plot_card,
             text="Run a pulse measurement or simulation to display the 4-panel voltage, 2-RC fit, EIS Nyquist, and DRT plots.",
-            bg=BG_INPUT,
-            fg=FG_MUTED,
+            bg=p["bg_input"],
+            fg=p["fg_muted"],
             font=("Segoe UI", 10),
             cursor="hand2",
         )
@@ -808,7 +932,8 @@ class BatteryPulseGUI:
     # Tab 3: Calibration & System (Unified Management Hub)
     # ------------------------------------------------------------------
     def _build_system_tab(self) -> None:
-        container = tk.Frame(self.tab_system, bg=BG_APP, pady=10)
+        p = self._p
+        container = tk.Frame(self.tab_system, bg=p["bg_app"], pady=10)
         container.pack(fill="both", expand=True)
         container.rowconfigure(0, weight=0)
         container.rowconfigure(1, weight=1)
@@ -820,11 +945,11 @@ class BatteryPulseGUI:
             container,
             "System Readiness, Environment & Firmware",
             "Check Python libraries, PlatformIO firmware build, USB drivers & COM ports in one place",
-            accent=ACCENT_BLUE,
+            accent=p["accent_blue"],
         )
         sys_out.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=(0, 9))
 
-        info_grid = tk.Frame(sys_card, bg=BG_CARD)
+        info_grid = tk.Frame(sys_card, bg=p["bg_card"])
         info_grid.pack(fill="x", pady=(0, 8))
         health_rows = [
             ("Python Environment:", self.var_sys_python),
@@ -833,68 +958,69 @@ class BatteryPulseGUI:
             ("USB Serial Ports:", self.var_sys_ports),
         ]
         for r_idx, (lbl, var) in enumerate(health_rows):
-            tk.Label(info_grid, text=lbl, bg=BG_CARD, fg=FG_MUTED, font=("Segoe UI", 9, "bold")).grid(
+            tk.Label(info_grid, text=lbl, bg=p["bg_card"], fg=p["fg_muted"], font=("Segoe UI", 9, "bold")).grid(
                 row=r_idx, column=0, sticky="w", padx=(0, 10), pady=2
             )
-            tk.Label(info_grid, textvariable=var, bg=BG_CARD, fg=FG_PRIMARY, font=("Consolas", 9)).grid(
+            tk.Label(info_grid, textvariable=var, bg=p["bg_card"], fg=p["fg_primary"], font=("Consolas", 9)).grid(
                 row=r_idx, column=1, sticky="w", pady=2
             )
 
-        btn_sys1 = tk.Frame(sys_card, bg=BG_CARD)
+        btn_sys1 = tk.Frame(sys_card, bg=p["bg_card"])
         btn_sys1.pack(fill="x", pady=(2, 4))
-        self._make_btn(btn_sys1, "Re-Check Health", self.refresh_system_health, bg=BG_CARD_ALT).pack(
+        self._make_btn(btn_sys1, "Re-Check Health", self.refresh_system_health, bg=p["bg_card_alt"]).pack(
             side="left", padx=(0, 6)
         )
-        self._make_btn(btn_sys1, "Build Firmware (PIO)", self.on_build_firmware, bg=ACCENT_BLUE_DEEP).pack(
-            side="left", padx=(0, 6)
-        )
-        self._make_btn(btn_sys1, "Flash ESP32", self.on_flash_firmware, bg=ACCENT_GREEN_DEEP).pack(
-            side="left", padx=(0, 6)
-        )
-        self._make_btn(btn_sys1, "Run Setup / Driver Wizard", self.on_launch_wizard, bg=BG_CARD_ALT).pack(side="right")
+        self._make_btn(
+            btn_sys1, "Build Firmware (PIO)", self.on_build_firmware, bg=p["accent_blue_deep"], fg=p["fg_on_accent"]
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            btn_sys1, "Flash ESP32", self.on_flash_firmware, bg=p["accent_green_deep"], hover_bg=p["accent_green"], fg=p["fg_on_accent"]
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(btn_sys1, "Run Setup / Driver Wizard", self.on_launch_wizard, bg=p["bg_card_alt"]).pack(side="right")
 
         # Top-Right: Temperature & SoH Calibration Pipeline
         cal_out, cal_card = self._make_card(
             container,
             "Temperature & SoH Calibration Pipeline (NVS + ML)",
             "Maps Ohmic R_s -> Internal Core Temp via 2nd-order polyfit & Scikit-Learn models",
-            accent=ACCENT_GREEN,
+            accent=p["accent_green"],
         )
         cal_out.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=(0, 9))
 
-        cal_btns = tk.Frame(cal_card, bg=BG_CARD)
+        cal_btns = tk.Frame(cal_card, bg=p["bg_card"])
         cal_btns.pack(fill="x", pady=(0, 8))
         self._make_btn(
             cal_btns,
             "Run Offline Sweep (20°C→55°C)",
             self.on_run_cal_verification,
-            bg=ACCENT_GREEN,
-            hover_bg=ACCENT_GREEN_DEEP,
-            fg="#032010",
+            bg=p["accent_green"],
+            hover_bg=p["accent_green_deep"],
+            fg=p["fg_on_green"],
         ).pack(side="left", padx=(0, 6))
         self._make_btn(
             cal_btns,
             "Fit Real Runs (data/runs/)",
             self.on_fit_real_calibration,
-            bg=ACCENT_BLUE_DEEP,
+            bg=p["accent_blue_deep"],
+            fg=p["fg_on_accent"],
         ).pack(side="left", padx=(0, 6))
         self._make_btn(
             cal_btns,
             "Push CAL to ESP32 NVS",
             self.on_push_cal_to_esp32,
-            bg=BG_CARD_ALT,
+            bg=p["bg_card_alt"],
         ).pack(side="right")
 
-        cal_box = tk.Frame(cal_card, bg=BG_INPUT, padx=10, pady=8, highlightthickness=1, highlightbackground=BORDER_SUBTLE)
+        cal_box = tk.Frame(cal_card, bg=p["bg_input"], padx=10, pady=8, highlightthickness=1, highlightbackground=p["border_subtle"])
         cal_box.pack(fill="both", expand=True)
         tk.Label(
-            cal_box, textvariable=self.var_cal_eq, bg=BG_INPUT, fg=ACCENT_BLUE, font=("Consolas", 9, "bold"), anchor="w"
+            cal_box, textvariable=self.var_cal_eq, bg=p["bg_input"], fg=p["accent_blue"], font=("Consolas", 9, "bold"), anchor="w"
         ).pack(fill="x")
         tk.Label(
-            cal_box, textvariable=self.var_cal_scores, bg=BG_INPUT, fg=FG_SECONDARY, font=("Segoe UI", 9), anchor="w"
+            cal_box, textvariable=self.var_cal_scores, bg=p["bg_input"], fg=p["fg_secondary"], font=("Segoe UI", 9), anchor="w"
         ).pack(fill="x", pady=(3, 2))
         tk.Label(
-            cal_box, textvariable=self.var_cal_cmd, bg=BG_INPUT, fg=ACCENT_GREEN, font=("Consolas", 9), anchor="w"
+            cal_box, textvariable=self.var_cal_cmd, bg=p["bg_input"], fg=p["accent_green"], font=("Consolas", 9), anchor="w"
         ).pack(fill="x")
 
         # Bottom Spanning Card: Calibration Sweep Plot Preview
@@ -902,15 +1028,15 @@ class BatteryPulseGUI:
             container,
             "Calibration Curve & Temperature Verification Plot (Click Image to Open Full Resolution)",
             "Left: T_core vs R_s 2nd-order polyfit (embedded in ESP32) | Right: Arrhenius R_ct & C_dl response vs Temp",
-            accent=ACCENT_PURPLE,
+            accent=p["accent_purple"],
         )
         cplot_out.grid(row=1, column=0, columnspan=2, sticky="nsew")
 
         self.lbl_cal_plot = tk.Label(
             cplot_card,
             text="Click 'Run Offline Sweep (20°C→55°C)' or 'Fit Real Runs' above to generate calibration curves.",
-            bg=BG_INPUT,
-            fg=FG_MUTED,
+            bg=p["bg_input"],
+            fg=p["fg_muted"],
             font=("Segoe UI", 10),
             cursor="hand2",
         )
@@ -931,16 +1057,17 @@ class BatteryPulseGUI:
         self.notebook.select(self.tab_control)
 
     def _build_guide_tab(self) -> None:
-        container = tk.Frame(self.tab_guide, bg=BG_APP, pady=10)
+        p = self._p
+        container = tk.Frame(self.tab_guide, bg=p["bg_app"], pady=10)
         container.pack(fill="both", expand=True)
         container.columnconfigure(0, weight=1, uniform="gcol")
         container.columnconfigure(1, weight=1, uniform="gcol")
         container.rowconfigure(0, weight=1)
 
-        left_col = tk.Frame(container, bg=BG_APP)
+        left_col = tk.Frame(container, bg=p["bg_app"])
         left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
 
-        right_col = tk.Frame(container, bg=BG_APP)
+        right_col = tk.Frame(container, bg=p["bg_app"])
         right_col.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
 
         # Top-Left Card: Drawn 3-Wire Breadboard Schematic
@@ -948,12 +1075,12 @@ class BatteryPulseGUI:
             left_col,
             "Minimalist 3-Wire + 1-Resistor Breadboard Topology",
             "Only 1x ESP32 + 1x R_ref — connect ONLY cells with V_OCV <= 3.3 V directly",
-            accent=ACCENT_AMBER,
+            accent=p["accent_amber"],
         )
         c_wire_out.pack(fill="x", pady=(0, 9))
 
         self.wiring_canvas = tk.Canvas(
-            c_wire, bg=BG_INPUT, height=168, highlightthickness=1, highlightbackground=BORDER_SUBTLE
+            c_wire, bg=p["bg_input"], height=168, highlightthickness=1, highlightbackground=p["border_subtle"]
         )
         self.wiring_canvas.pack(fill="x")
         self.wiring_canvas.bind("<Configure>", lambda _e: self._draw_wiring_diagram())
@@ -964,11 +1091,11 @@ class BatteryPulseGUI:
             left_col,
             "How to Choose Square-Wave Pulse Parameters",
             "Click any preset below to load validated settings straight into Tab 1",
-            accent=ACCENT_BLUE,
+            accent=p["accent_blue"],
         )
         c_in_out.pack(fill="both", expand=True)
 
-        btn_bar = tk.Frame(c_in, bg=BG_CARD)
+        btn_bar = tk.Frame(c_in, bg=p["bg_card"])
         btn_bar.pack(fill="x", pady=(0, 8))
         presets = [
             ("CR2032 Coin (470Ω, 2/1/5s @1kHz)", "470", "2.0", "1.0", "5.0", "1000"),
@@ -981,9 +1108,9 @@ class BatteryPulseGUI:
                 btn_bar,
                 lbl,
                 lambda a=rr, b=ocv, c=pls, d=rlx, e=rt, n=lbl: self._apply_protocol_preset(a, b, c, d, e, n),
-                bg=BG_INPUT,
-                hover_bg=ACCENT_BLUE_DEEP,
-                fg=ACCENT_BLUE,
+                bg=p["bg_input"],
+                hover_bg=p["bg_card_alt"],
+                fg=p["accent_blue"],
                 font=("Segoe UI", 8, "bold"),
                 padx=8,
                 pady=4,
@@ -991,13 +1118,13 @@ class BatteryPulseGUI:
 
         txt_in = scrolledtext.ScrolledText(
             c_in,
-            bg=BG_INPUT,
-            fg=FG_SECONDARY,
+            bg=p["bg_input"],
+            fg=p["fg_secondary"],
             relief="flat",
             font=("Segoe UI", 9),
             wrap="word",
             highlightthickness=1,
-            highlightbackground=BORDER_SUBTLE,
+            highlightbackground=p["border_subtle"],
             padx=8,
             pady=6,
         )
@@ -1032,14 +1159,14 @@ class BatteryPulseGUI:
             right_col,
             "What Each Extracted Result Indicates (Presentation Key)",
             "Plain-English summary of every physical and electrochemical metric on Tab 2",
-            accent=ACCENT_GREEN,
+            accent=p["accent_green"],
         )
         c_out_outer.pack(fill="both", expand=True)
 
         interp_sections = [
             (
                 "OPEN-CIRCUIT & ENERGETICS",
-                ACCENT_BLUE,
+                p["accent_blue"],
                 "• V_OCV (V): Resting equilibrium potential -> Directly indicates State of Charge (SoC).\n"
                 "• V_min / dV (mV): Terminal sag under load -> Checks voltage cutoff margin.\n"
                 "• I_pulse (mA) / Q (mC) / E (mJ): Actual square-wave current & charge/energy extracted.\n"
@@ -1047,7 +1174,7 @@ class BatteryPulseGUI:
             ),
             (
                 "1-RC RANDLES EQUIVALENT CIRCUIT",
-                ACCENT_AMBER,
+                p["accent_amber"],
                 "• R_s (Ohms): Instantaneous vertical step at t=0+ -> Electrolyte ionic & contact resistance.\n"
                 "  Because ionic conductivity tracks Arrhenius kinetics, R_s is the PRIMARY indicator of CORE TEMPERATURE.\n"
                 "• R_ct (Ohms): Exponential RC polarization -> Charge-transfer barrier -> Indicates AGING / SoH & SEI growth.\n"
@@ -1056,7 +1183,7 @@ class BatteryPulseGUI:
             ),
             (
                 "2-RC RELAXATION, FFT EIS & DRT FINGERPRINT",
-                ACCENT_PURPLE,
+                p["accent_purple"],
                 "• 2-RC tau1_fast (1–50 ms): Rapid surface-film / SEI & particle-contact charge redistribution.\n"
                 "• 2-RC tau2_slow (0.1–5 s): Slower Faradaic reaction & concentration gradient relaxation.\n"
                 "• EIS R0 / R1 & Phase: Z(f) = -FFT(dV)/FFT(I) across ~100 harmonics without an external FRA.\n"
@@ -1064,25 +1191,25 @@ class BatteryPulseGUI:
             ),
             (
                 "BATTERY SAFETY QUICK CHECK",
-                ACCENT_RED,
+                p["accent_red"],
                 "• Safe direct (<= 3.3V): CR2032/CR2025 (220–470 Ω), AA/AAA Alkaline or NiMH (100–150 Ω).\n"
                 "• NEVER direct (> 3.3V): 18650 / Li-Po (3.7–4.2V) or 9V blocks — requires MOSFET + voltage divider.",
             ),
         ]
 
         for sec_title, sec_clr, sec_body in interp_sections:
-            box_out = tk.Frame(c_out, bg=BORDER_SUBTLE, padx=1, pady=1)
+            box_out = tk.Frame(c_out, bg=p["border_subtle"], padx=1, pady=1)
             box_out.pack(fill="x", pady=(0, 8))
             bar = tk.Frame(box_out, bg=sec_clr, height=2)
             bar.pack(fill="x")
-            box = tk.Frame(box_out, bg=BG_INPUT, padx=10, pady=8)
+            box = tk.Frame(box_out, bg=p["bg_input"], padx=10, pady=8)
             box.pack(fill="x")
-            tk.Label(box, text=sec_title, bg=BG_INPUT, fg=sec_clr, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            tk.Label(box, text=sec_title, bg=p["bg_input"], fg=sec_clr, font=("Segoe UI", 9, "bold")).pack(anchor="w")
             tk.Label(
                 box,
                 text=sec_body,
-                bg=BG_INPUT,
-                fg=FG_SECONDARY,
+                bg=p["bg_input"],
+                fg=p["fg_secondary"],
                 font=("Segoe UI", 9),
                 justify="left",
                 anchor="w",
@@ -1093,48 +1220,44 @@ class BatteryPulseGUI:
         c = self.wiring_canvas
         if c is None:
             return
+        p = self._p
         w = max(c.winfo_width(), 500)
         h = max(c.winfo_height(), 165)
         c.delete("all")
 
-        # ESP32 Block (Left)
         ex1, ey1, ex2, ey2 = 16, 18, 165, h - 18
-        c.create_rectangle(ex1, ey1, ex2, ey2, fill="#162238", outline=ACCENT_BLUE, width=2)
-        c.create_text((ex1 + ex2) // 2, ey1 + 14, text="ESP32 Dev Module", fill=FG_PRIMARY, font=("Segoe UI", 9, "bold"))
+        c.create_rectangle(ex1, ey1, ex2, ey2, fill=p["wire_esp"], outline=p["accent_blue"], width=2)
+        c.create_text((ex1 + ex2) // 2, ey1 + 14, text="ESP32 Dev Module", fill=p["fg_primary"], font=("Segoe UI", 9, "bold"))
 
         y_g25 = ey1 + 42
         y_g34 = ey1 + 80
         y_gnd = ey1 + 116
-        for py, label, clr in [(y_g25, "GPIO 25 (Pulse)", ACCENT_GREEN), (y_g34, "GPIO 34 (ADC1)", ACCENT_AMBER), (y_gnd, "GND (Ref)", FG_MUTED)]:
+        for py, label, clr in [(y_g25, "GPIO 25 (Pulse)", p["accent_green"]), (y_g34, "GPIO 34 (ADC1)", p["accent_amber"]), (y_gnd, "GND (Ref)", p["fg_muted"])]:
             c.create_oval(ex2 - 5, py - 4, ex2 + 5, py + 4, fill=clr, outline="")
             c.create_text(ex2 - 12, py, text=label, fill=clr, font=("Consolas", 8, "bold"), anchor="e")
 
-        # Resistor R_ref (Middle Top)
         rx1 = int(w * 0.38)
         rx2 = rx1 + 78
         ry_mid = y_g25
-        c.create_line(ex2 + 5, y_g25, rx1, ry_mid, fill=ACCENT_GREEN, width=2.5)
-        c.create_rectangle(rx1, ry_mid - 13, rx2, ry_mid + 13, fill="#241E38", outline=ACCENT_PURPLE, width=2)
-        c.create_text((rx1 + rx2) // 2, ry_mid, text="R_ref (Ω)", fill=ACCENT_PURPLE, font=("Consolas", 9, "bold"))
+        c.create_line(ex2 + 5, y_g25, rx1, ry_mid, fill=p["accent_green"], width=2.5)
+        c.create_rectangle(rx1, ry_mid - 13, rx2, ry_mid + 13, fill=p["wire_res"], outline=p["accent_purple"], width=2)
+        c.create_text((rx1 + rx2) // 2, ry_mid, text="R_ref (Ω)", fill=p["accent_purple"], font=("Consolas", 9, "bold"))
 
-        # Junction Node Row (Battery + / GPIO 34 / R_ref right leg)
         jx = int(w * 0.66)
-        c.create_line(rx2, ry_mid, jx, ry_mid, fill=ACCENT_GREEN, width=2.5)
-        c.create_line(ex2 + 5, y_g34, jx, y_g34, jx, ry_mid, fill=ACCENT_AMBER, width=2.5)
-        c.create_oval(jx - 5, ry_mid - 5, jx + 5, ry_mid + 5, fill=ACCENT_AMBER, outline="#FFFFFF")
-        c.create_text(jx, ry_mid - 15, text="Node (+): Bat(+) + GPIO34", fill=ACCENT_AMBER, font=("Segoe UI", 8, "bold"))
+        c.create_line(rx2, ry_mid, jx, ry_mid, fill=p["accent_green"], width=2.5)
+        c.create_line(ex2 + 5, y_g34, jx, y_g34, jx, ry_mid, fill=p["accent_amber"], width=2.5)
+        c.create_oval(jx - 5, ry_mid - 5, jx + 5, ry_mid + 5, fill=p["accent_amber"], outline=p["node_outline"])
+        c.create_text(jx, ry_mid - 15, text="Node (+): Bat(+) + GPIO34", fill=p["accent_amber"], font=("Segoe UI", 8, "bold"))
 
-        # Battery Block (Right)
         bx1, by1, bx2, by2 = int(w * 0.75), 24, w - 18, h - 22
-        c.create_rectangle(bx1, by1, bx2, by2, fill="#122721", outline=ACCENT_GREEN, width=2)
-        c.create_text((bx1 + bx2) // 2, by1 + 18, text="Battery (DUT)", fill=FG_PRIMARY, font=("Segoe UI", 9, "bold"))
-        c.create_text((bx1 + bx2) // 2, by1 + 36, text="<= 3.3 V Direct", fill=ACCENT_GREEN, font=("Consolas", 8, "bold"))
-        c.create_text(bx1 + 12, y_g25, text="(+)", fill=ACCENT_GREEN, font=("Consolas", 9, "bold"))
-        c.create_text(bx1 + 12, y_gnd, text="(-)", fill=FG_MUTED, font=("Consolas", 9, "bold"))
+        c.create_rectangle(bx1, by1, bx2, by2, fill=p["wire_bat"], outline=p["accent_green"], width=2)
+        c.create_text((bx1 + bx2) // 2, by1 + 18, text="Battery (DUT)", fill=p["fg_primary"], font=("Segoe UI", 9, "bold"))
+        c.create_text((bx1 + bx2) // 2, by1 + 36, text="<= 3.3 V Direct", fill=p["accent_green"], font=("Consolas", 8, "bold"))
+        c.create_text(bx1 + 12, y_g25, text="(+)", fill=p["accent_green"], font=("Consolas", 9, "bold"))
+        c.create_text(bx1 + 12, y_gnd, text="(-)", fill=p["fg_muted"], font=("Consolas", 9, "bold"))
 
-        # Battery (+) and (-) wires
-        c.create_line(jx, ry_mid, bx1, y_g25, fill=ACCENT_GREEN, width=2.5)
-        c.create_line(ex2 + 5, y_gnd, bx1, y_gnd, fill=FG_MUTED, width=2.5)
+        c.create_line(jx, ry_mid, bx1, y_g25, fill=p["accent_green"], width=2.5)
+        c.create_line(ex2 + 5, y_gnd, bx1, y_gnd, fill=p["fg_muted"], width=2.5)
 
     # ------------------------------------------------------------------
     # Logging & Thread-Safe UI Queue
@@ -1144,21 +1267,26 @@ class BatteryPulseGUI:
         self.ui_queue.put(("log", f"[{ts}] {msg}"))
 
     def _append_log(self, line: str) -> None:
+        self.log_history.append(line)
+        if len(self.log_history) > 500:
+            self.log_history = self.log_history[-500:]
         self.txt_log.configure(state="normal")
         self.txt_log.insert("end", line + "\n")
         self.txt_log.see("end")
         self.txt_log.configure(state="disabled")
 
-    def _set_busy(self, busy: bool, badge_text: str = "● BUSY", badge_color: str = ACCENT_AMBER) -> None:
+    def _set_busy(self, busy: bool, badge_text: str = "● BUSY", badge_key: str = "accent_amber") -> None:
+        p = self._p
         self.is_busy = busy
         state = "disabled" if busy else "normal"
         self.btn_run_pulse.configure(state=state)
         self.btn_sim.configure(state=state)
         self.btn_csv.configure(state=state)
         if busy:
-            self.lbl_conn_badge.configure(text=badge_text, fg=badge_color)
+            clr = p.get(badge_key, badge_key)
+            self.lbl_conn_badge.configure(text=badge_text, fg=clr)
         else:
-            self.lbl_conn_badge.configure(text="● READY", fg=ACCENT_GREEN)
+            self.lbl_conn_badge.configure(text="● READY", fg=p["accent_green"])
 
     def _poll_ui_queue(self) -> None:
         try:
@@ -1182,7 +1310,7 @@ class BatteryPulseGUI:
                 elif kind == "error":
                     self._set_busy(False)
                     self.var_phase_status.set(f"Error: {payload}")
-                    self.lbl_conn_badge.configure(text="● ERROR", fg=ACCENT_RED)
+                    self.lbl_conn_badge.configure(text="● ERROR", fg=self._p["accent_red"])
                     messagebox.showerror("Operation Failed", str(payload))
                 elif kind == "flash_done":
                     self._set_busy(False)
@@ -1257,7 +1385,7 @@ class BatteryPulseGUI:
     def on_check_ocv(self) -> None:
         if self.is_busy:
             return
-        self._set_busy(True, "● PROBING OCV", ACCENT_BLUE)
+        self._set_busy(True, "● PROBING OCV", "accent_blue")
         self.ui_queue.put(("status", ("Probing ESP32 PING & live OCV...", 15)))
         threading.Thread(target=self._worker_check_ocv, daemon=True).start()
 
@@ -1302,7 +1430,7 @@ class BatteryPulseGUI:
     def on_build_firmware(self) -> None:
         if self.is_busy:
             return
-        self._set_busy(True, "● BUILDING FW", ACCENT_BLUE)
+        self._set_busy(True, "● BUILDING FW", "accent_blue")
         self.ui_queue.put(("status", ("Compiling ESP32 firmware with PlatformIO...", 25)))
         threading.Thread(
             target=self._run_pio_task, args=(["run", "-d", str(PROJECT_ROOT / "firmware")], "ESP32 firmware compiled cleanly."), daemon=True
@@ -1316,7 +1444,7 @@ class BatteryPulseGUI:
             "Build and upload firmware/src/main.cpp to the connected ESP32 via PlatformIO?",
         ):
             return
-        self._set_busy(True, "● FLASHING", ACCENT_AMBER)
+        self._set_busy(True, "● FLASHING", "accent_amber")
         self.ui_queue.put(("status", ("Building & flashing ESP32 firmware with PlatformIO...", 25)))
         args = ["run", "-d", str(PROJECT_ROOT / "firmware"), "-t", "upload"]
         sel = self.port_map.get(self.var_port.get(), "AUTO")
@@ -1398,7 +1526,7 @@ class BatteryPulseGUI:
     def on_run_cal_verification(self) -> None:
         if self.is_busy:
             return
-        self._set_busy(True, "● VERIFYING CAL", ACCENT_BLUE)
+        self._set_busy(True, "● VERIFYING CAL", "accent_blue")
         self.ui_queue.put(("status", ("Running 20°C -> 55°C synthetic temperature sweep & ML fit...", 35)))
         threading.Thread(target=self._worker_cal_verification, daemon=True).start()
 
@@ -1424,7 +1552,7 @@ class BatteryPulseGUI:
         if not RUNS_DIR.exists():
             messagebox.showinfo("No Recorded Runs", "No measurements found in data/runs/ yet.")
             return
-        self._set_busy(True, "● FITTING CAL", ACCENT_GREEN)
+        self._set_busy(True, "● FITTING CAL", "accent_green")
         self.ui_queue.put(("status", ("Fitting temperature calibration on recorded runs...", 40)))
         threading.Thread(target=self._worker_fit_real_cal, daemon=True).start()
 
@@ -1472,7 +1600,7 @@ class BatteryPulseGUI:
                 "Run 'Run Offline Sweep' or 'Fit Real Runs' first to compute calibration coefficients.",
             )
             return
-        self._set_busy(True, "● WRITING CAL", ACCENT_AMBER)
+        self._set_busy(True, "● WRITING CAL", "accent_amber")
         threading.Thread(target=self._worker_push_cal, daemon=True).start()
 
     def _worker_push_cal(self) -> None:
@@ -1565,7 +1693,7 @@ class BatteryPulseGUI:
         if self.var_save_cfg.get():
             save_r_ref_to_config(r_ref)
 
-        self._set_busy(True, "● PULSING", ACCENT_AMBER)
+        self._set_busy(True, "● PULSING", "accent_amber")
         self.ui_queue.put(("status", ("Connecting to ESP32...", 5)))
         threading.Thread(target=self._worker_run_pulse, args=params, daemon=True).start()
 
@@ -1664,7 +1792,7 @@ class BatteryPulseGUI:
             messagebox.showwarning("Invalid Input", str(exc))
             return
 
-        self._set_busy(True, "● SIMULATING", ACCENT_BLUE)
+        self._set_busy(True, "● SIMULATING", "accent_blue")
         self.ui_queue.put(("status", ("Generating synthetic battery pulse & running extraction...", 35)))
         threading.Thread(target=self._worker_run_simulation, args=(r_ref, temp_c, soc_pct), daemon=True).start()
 
@@ -1710,7 +1838,7 @@ class BatteryPulseGUI:
         if not csv_path:
             return
 
-        self._set_busy(True, "● ANALYZING CSV", ACCENT_BLUE)
+        self._set_busy(True, "● ANALYZING CSV", "accent_blue")
         self.ui_queue.put(("status", (f"Analyzing {Path(csv_path).name}...", 40)))
         threading.Thread(
             target=self._worker_analyze_csv, args=(Path(csv_path), r_ref, temp_c, soc_pct), daemon=True
