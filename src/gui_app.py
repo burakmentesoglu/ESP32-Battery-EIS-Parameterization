@@ -33,12 +33,15 @@ import serial.tools.list_ports
 from PIL import Image, ImageTk
 
 from src.acquire_pulse import auto_detect_esp32_port, trigger_and_acquire_esp32
+from src.calibrate_model import fit_calibration_and_ml
 from src.extract_parameters import BatteryParameters, extract_randles_parameters, save_all_run_outputs
-from src.simulate_and_verify import generate_synthetic_pulse_df
+from src.simulate_and_verify import generate_synthetic_pulse_df, run_verification_suite
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_ROOT / "config.json"
 RUNS_DIR = PROJECT_ROOT / "data" / "runs"
+VERIF_DIR = PROJECT_ROOT / "results" / "verification"
+CAL_DIR = PROJECT_ROOT / "results" / "calibration"
 
 # Refined Dark Slate Studio Palette
 BG_APP = "#0B1120"
@@ -112,6 +115,10 @@ class BatteryPulseGUI:
         self.current_json_path: Optional[Path] = None
         self._pil_image: Optional[Image.Image] = None
         self._tk_image: Optional[ImageTk.PhotoImage] = None
+        self._cal_pil_image: Optional[Image.Image] = None
+        self._cal_tk_image: Optional[ImageTk.PhotoImage] = None
+        self.current_cal_plot_path: Optional[Path] = None
+        self.latest_cal_coeffs: Optional[Tuple[float, float, float]] = None
         self.proto_canvas: Optional[tk.Canvas] = None
         self.wiring_canvas: Optional[tk.Canvas] = None
 
@@ -120,6 +127,8 @@ class BatteryPulseGUI:
         self._build_layout()
         self.scan_ports(silent=True)
         self.refresh_runs_list(select_latest=True)
+        self.refresh_system_health()
+        self._load_existing_calibration()
         self._draw_protocol_canvas()
         self.root.after(100, self._poll_ui_queue)
 
@@ -218,6 +227,13 @@ class BatteryPulseGUI:
             value="Run a pulse measurement or simulation to generate a plain-English electrochemical diagnosis."
         )
         self.var_budget_hint = tk.StringVar(value="ESP32 RAM Buffer: ~8,200 / 10,000 samples (8.0s total — OK)")
+        self.var_sys_python = tk.StringVar(value="Checking...")
+        self.var_sys_libs = tk.StringVar(value="Checking...")
+        self.var_sys_fw = tk.StringVar(value="Checking...")
+        self.var_sys_ports = tk.StringVar(value="Checking...")
+        self.var_cal_eq = tk.StringVar(value="No calibration fit loaded yet.")
+        self.var_cal_scores = tk.StringVar(value="Run offline sweep or fit recorded runs to generate T/SoH models.")
+        self.var_cal_cmd = tk.StringVar(value="ESP32 Command: CAL <c2> <c1> <c0>")
 
         self.var_r_ref.trace_add("write", lambda *_: self._on_param_edited())
         for v in (self.var_ocv_s, self.var_pulse_s, self.var_relax_s, self.var_rate_hz):
@@ -389,13 +405,16 @@ class BatteryPulseGUI:
 
         self.tab_control = tk.Frame(self.notebook, bg=BG_APP)
         self.tab_results = tk.Frame(self.notebook, bg=BG_APP)
+        self.tab_system = tk.Frame(self.notebook, bg=BG_APP)
         self.tab_guide = tk.Frame(self.notebook, bg=BG_APP)
         self.notebook.add(self.tab_control, text="  1. Control & Measure  ")
         self.notebook.add(self.tab_results, text="  2. Results & Interpretation  ")
-        self.notebook.add(self.tab_guide, text="  3. Visual Guide & Wiring  ")
+        self.notebook.add(self.tab_system, text="  3. Calibration & System  ")
+        self.notebook.add(self.tab_guide, text="  4. Visual Guide & Wiring  ")
 
         self._build_control_tab()
         self._build_results_tab()
+        self._build_system_tab()
         self._build_guide_tab()
 
     # ------------------------------------------------------------------
@@ -786,7 +805,121 @@ class BatteryPulseGUI:
         self.lbl_plot.bind("<Configure>", lambda _e: self._render_plot_preview())
 
     # ------------------------------------------------------------------
-    # Tab 3: Visual Guide & Wiring
+    # Tab 3: Calibration & System (Unified Management Hub)
+    # ------------------------------------------------------------------
+    def _build_system_tab(self) -> None:
+        container = tk.Frame(self.tab_system, bg=BG_APP, pady=10)
+        container.pack(fill="both", expand=True)
+        container.rowconfigure(0, weight=0)
+        container.rowconfigure(1, weight=1)
+        container.columnconfigure(0, weight=1, uniform="syscol")
+        container.columnconfigure(1, weight=1, uniform="syscol")
+
+        # Top-Left: System Health & Firmware Manager
+        sys_out, sys_card = self._make_card(
+            container,
+            "System Readiness, Environment & Firmware",
+            "Check Python libraries, PlatformIO firmware build, USB drivers & COM ports in one place",
+            accent=ACCENT_BLUE,
+        )
+        sys_out.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=(0, 9))
+
+        info_grid = tk.Frame(sys_card, bg=BG_CARD)
+        info_grid.pack(fill="x", pady=(0, 8))
+        health_rows = [
+            ("Python Environment:", self.var_sys_python),
+            ("EIS & ML Libraries:", self.var_sys_libs),
+            ("ESP32 Firmware Binary:", self.var_sys_fw),
+            ("USB Serial Ports:", self.var_sys_ports),
+        ]
+        for r_idx, (lbl, var) in enumerate(health_rows):
+            tk.Label(info_grid, text=lbl, bg=BG_CARD, fg=FG_MUTED, font=("Segoe UI", 9, "bold")).grid(
+                row=r_idx, column=0, sticky="w", padx=(0, 10), pady=2
+            )
+            tk.Label(info_grid, textvariable=var, bg=BG_CARD, fg=FG_PRIMARY, font=("Consolas", 9)).grid(
+                row=r_idx, column=1, sticky="w", pady=2
+            )
+
+        btn_sys1 = tk.Frame(sys_card, bg=BG_CARD)
+        btn_sys1.pack(fill="x", pady=(2, 4))
+        self._make_btn(btn_sys1, "Re-Check Health", self.refresh_system_health, bg=BG_CARD_ALT).pack(
+            side="left", padx=(0, 6)
+        )
+        self._make_btn(btn_sys1, "Build Firmware (PIO)", self.on_build_firmware, bg=ACCENT_BLUE_DEEP).pack(
+            side="left", padx=(0, 6)
+        )
+        self._make_btn(btn_sys1, "Flash ESP32", self.on_flash_firmware, bg=ACCENT_GREEN_DEEP).pack(
+            side="left", padx=(0, 6)
+        )
+        self._make_btn(btn_sys1, "Run Setup / Driver Wizard", self.on_launch_wizard, bg=BG_CARD_ALT).pack(side="right")
+
+        # Top-Right: Temperature & SoH Calibration Pipeline
+        cal_out, cal_card = self._make_card(
+            container,
+            "Temperature & SoH Calibration Pipeline (NVS + ML)",
+            "Maps Ohmic R_s -> Internal Core Temp via 2nd-order polyfit & Scikit-Learn models",
+            accent=ACCENT_GREEN,
+        )
+        cal_out.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=(0, 9))
+
+        cal_btns = tk.Frame(cal_card, bg=BG_CARD)
+        cal_btns.pack(fill="x", pady=(0, 8))
+        self._make_btn(
+            cal_btns,
+            "Run Offline Sweep (20°C→55°C)",
+            self.on_run_cal_verification,
+            bg=ACCENT_GREEN,
+            hover_bg=ACCENT_GREEN_DEEP,
+            fg="#032010",
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            cal_btns,
+            "Fit Real Runs (data/runs/)",
+            self.on_fit_real_calibration,
+            bg=ACCENT_BLUE_DEEP,
+        ).pack(side="left", padx=(0, 6))
+        self._make_btn(
+            cal_btns,
+            "Push CAL to ESP32 NVS",
+            self.on_push_cal_to_esp32,
+            bg=BG_CARD_ALT,
+        ).pack(side="right")
+
+        cal_box = tk.Frame(cal_card, bg=BG_INPUT, padx=10, pady=8, highlightthickness=1, highlightbackground=BORDER_SUBTLE)
+        cal_box.pack(fill="both", expand=True)
+        tk.Label(
+            cal_box, textvariable=self.var_cal_eq, bg=BG_INPUT, fg=ACCENT_BLUE, font=("Consolas", 9, "bold"), anchor="w"
+        ).pack(fill="x")
+        tk.Label(
+            cal_box, textvariable=self.var_cal_scores, bg=BG_INPUT, fg=FG_SECONDARY, font=("Segoe UI", 9), anchor="w"
+        ).pack(fill="x", pady=(3, 2))
+        tk.Label(
+            cal_box, textvariable=self.var_cal_cmd, bg=BG_INPUT, fg=ACCENT_GREEN, font=("Consolas", 9), anchor="w"
+        ).pack(fill="x")
+
+        # Bottom Spanning Card: Calibration Sweep Plot Preview
+        cplot_out, cplot_card = self._make_card(
+            container,
+            "Calibration Curve & Temperature Verification Plot (Click Image to Open Full Resolution)",
+            "Left: T_core vs R_s 2nd-order polyfit (embedded in ESP32) | Right: Arrhenius R_ct & C_dl response vs Temp",
+            accent=ACCENT_PURPLE,
+        )
+        cplot_out.grid(row=1, column=0, columnspan=2, sticky="nsew")
+
+        self.lbl_cal_plot = tk.Label(
+            cplot_card,
+            text="Click 'Run Offline Sweep (20°C→55°C)' or 'Fit Real Runs' above to generate calibration curves.",
+            bg=BG_INPUT,
+            fg=FG_MUTED,
+            font=("Segoe UI", 10),
+            cursor="hand2",
+        )
+        self.lbl_cal_plot.pack(fill="both", expand=True)
+        self.lbl_cal_plot.bind("<Button-1>", lambda _e: self.on_open_cal_plot())
+        self.lbl_cal_plot.bind("<Configure>", lambda _e: self._render_cal_plot_preview())
+
+    # ------------------------------------------------------------------
+    # Tab 4: Visual Guide & Wiring
     # ------------------------------------------------------------------
     def _apply_protocol_preset(self, r_ref: str, ocv_s: str, pulse_s: str, relax_s: str, rate_hz: str, label: str) -> None:
         self.var_r_ref.set(r_ref)
@@ -1042,6 +1175,10 @@ class BatteryPulseGUI:
                     self.var_ocv_live.set(str(payload))
                 elif kind == "done_run":
                     self._on_run_completed(payload)
+                elif kind == "done_cal":
+                    self._set_busy(False)
+                    self.var_phase_status.set("Calibration complete.")
+                    self._apply_calibration_summary(payload["summary"], payload["plot_path"])
                 elif kind == "error":
                     self._set_busy(False)
                     self.var_phase_status.set(f"Error: {payload}")
@@ -1050,6 +1187,7 @@ class BatteryPulseGUI:
                 elif kind == "flash_done":
                     self._set_busy(False)
                     self.var_phase_status.set(str(payload))
+                    self.refresh_system_health()
         except queue.Empty:
             pass
         self.root.after(80, self._poll_ui_queue)
@@ -1161,6 +1299,15 @@ class BatteryPulseGUI:
         except Exception as exc:
             self.ui_queue.put(("error", str(exc)))
 
+    def on_build_firmware(self) -> None:
+        if self.is_busy:
+            return
+        self._set_busy(True, "● BUILDING FW", ACCENT_BLUE)
+        self.ui_queue.put(("status", ("Compiling ESP32 firmware with PlatformIO...", 25)))
+        threading.Thread(
+            target=self._run_pio_task, args=(["run", "-d", str(PROJECT_ROOT / "firmware")], "ESP32 firmware compiled cleanly."), daemon=True
+        ).start()
+
     def on_flash_firmware(self) -> None:
         if self.is_busy:
             return
@@ -1171,15 +1318,16 @@ class BatteryPulseGUI:
             return
         self._set_busy(True, "● FLASHING", ACCENT_AMBER)
         self.ui_queue.put(("status", ("Building & flashing ESP32 firmware with PlatformIO...", 25)))
-        threading.Thread(target=self._worker_flash_firmware, daemon=True).start()
+        args = ["run", "-d", str(PROJECT_ROOT / "firmware"), "-t", "upload"]
+        sel = self.port_map.get(self.var_port.get(), "AUTO")
+        if sel != "AUTO":
+            args.extend(["--upload-port", sel])
+        threading.Thread(target=self._run_pio_task, args=(args, "ESP32 firmware flashed successfully."), daemon=True).start()
 
-    def _worker_flash_firmware(self) -> None:
+    def _run_pio_task(self, pio_args: List[str], success_msg: str) -> None:
         try:
             pio_exe = PROJECT_ROOT / ".venv" / "Scripts" / "pio.exe"
-            cmd = [str(pio_exe) if pio_exe.exists() else "pio", "run", "-d", str(PROJECT_ROOT / "firmware"), "-t", "upload"]
-            sel = self.port_map.get(self.var_port.get(), "AUTO")
-            if sel != "AUTO":
-                cmd.extend(["--upload-port", sel])
+            cmd = [str(pio_exe) if pio_exe.exists() else "pio", *pio_args]
             self.log("Running: " + " ".join(cmd))
             proc = subprocess.Popen(
                 cmd,
@@ -1197,12 +1345,200 @@ class BatteryPulseGUI:
                     self.log(clean)
             rc = proc.wait()
             if rc != 0:
-                raise RuntimeError(f"PlatformIO upload exited with code {rc}. Check USB cable / BOOT button.")
-            self.log("Firmware flashed successfully!")
-            self.ui_queue.put(("status", ("ESP32 firmware flashed successfully.", 100)))
-            self.ui_queue.put(("flash_done", "ESP32 firmware flashed successfully."))
+                raise RuntimeError(f"PlatformIO exited with code {rc}. Check USB cable / BOOT button.")
+            self.log(success_msg)
+            self.ui_queue.put(("status", (success_msg, 100)))
+            self.ui_queue.put(("flash_done", success_msg))
         except Exception as exc:
             self.ui_queue.put(("error", str(exc)))
+
+    # ------------------------------------------------------------------
+    # System Health, Setup Wizard & Calibration Hub
+    # ------------------------------------------------------------------
+    def refresh_system_health(self) -> None:
+        py_ver = f"Python {sys.version.split()[0]} ({Path(sys.executable).parent.parent.name})"
+        self.var_sys_python.set(py_ver)
+
+        required_mods = ("pyvisa", "serial", "scipy", "numpy", "matplotlib", "pandas", "sklearn", "impedance")
+        missing = [m for m in required_mods if __import__("importlib").util.find_spec(m) is None]
+        pio_ok = (PROJECT_ROOT / ".venv" / "Scripts" / "pio.exe").exists()
+        if not missing and pio_ok:
+            self.var_sys_libs.set("ALL OK (SciPy, impedance.py, scikit-learn, PySerial, PIO)")
+        else:
+            bits = []
+            if missing:
+                bits.append(f"Missing: {', '.join(missing)}")
+            if not pio_ok:
+                bits.append("PIO exe missing")
+            self.var_sys_libs.set("; ".join(bits))
+
+        fw_bin = PROJECT_ROOT / "firmware" / ".pio" / "build" / "esp32dev" / "firmware.bin"
+        if fw_bin.exists():
+            kb = fw_bin.stat().st_size / 1024.0
+            self.var_sys_fw.set(f"Built & Ready ({kb:.1f} KB)")
+        else:
+            self.var_sys_fw.set("Not built yet (click 'Build Firmware')")
+
+        ports = list(serial.tools.list_ports.comports())
+        auto_p = auto_detect_esp32_port()
+        if auto_p:
+            self.var_sys_ports.set(f"{len(ports)} port(s) — ESP32 candidate: {auto_p}")
+        elif ports:
+            self.var_sys_ports.set(f"{len(ports)} COM port(s): {', '.join(p.device for p in ports)}")
+        else:
+            self.var_sys_ports.set("No ESP32 USB board detected")
+
+    def on_launch_wizard(self) -> None:
+        wiz = PROJECT_ROOT / "Easy_Setup_Wizard.bat"
+        if not wiz.exists():
+            messagebox.showerror("Missing Wizard", f"Could not find {wiz}")
+            return
+        subprocess.Popen(["cmd.exe", "/c", str(wiz)], cwd=str(PROJECT_ROOT))
+
+    def on_run_cal_verification(self) -> None:
+        if self.is_busy:
+            return
+        self._set_busy(True, "● VERIFYING CAL", ACCENT_BLUE)
+        self.ui_queue.put(("status", ("Running 20°C -> 55°C synthetic temperature sweep & ML fit...", 35)))
+        threading.Thread(target=self._worker_cal_verification, daemon=True).start()
+
+    def _worker_cal_verification(self) -> None:
+        try:
+            cwd_orig = os.getcwd()
+            os.chdir(str(PROJECT_ROOT))
+            try:
+                run_verification_suite()
+            finally:
+                os.chdir(cwd_orig)
+            summary_path = VERIF_DIR / "calibration_summary.json"
+            plot_path = VERIF_DIR / "temperature_calibration_sweep.png"
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.log("Completed 20°C -> 55°C calibration verification sweep.")
+            self.ui_queue.put(("done_cal", {"summary": summary, "plot_path": plot_path}))
+        except Exception as exc:
+            self.ui_queue.put(("error", str(exc)))
+
+    def on_fit_real_calibration(self) -> None:
+        if self.is_busy:
+            return
+        if not RUNS_DIR.exists():
+            messagebox.showinfo("No Recorded Runs", "No measurements found in data/runs/ yet.")
+            return
+        self._set_busy(True, "● FITTING CAL", ACCENT_GREEN)
+        self.ui_queue.put(("status", ("Fitting temperature calibration on recorded runs...", 40)))
+        threading.Thread(target=self._worker_fit_real_cal, daemon=True).start()
+
+    def _worker_fit_real_cal(self) -> None:
+        try:
+            rows = []
+            for p_file in sorted(RUNS_DIR.glob("*/*_params.json")):
+                try:
+                    d = json.loads(p_file.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if d.get("temperature_c") is not None and d.get("r_s_ohm") is not None:
+                    rec = {
+                        "r_s_ohm": float(d["r_s_ohm"]),
+                        "r_ct_ohm": float(d.get("r_ct_ohm", 0.0)),
+                        "c_dl_farad": float(d.get("c_dl_farad", 0.0)),
+                        "tau_sec": float(d.get("tau_sec", 0.0)),
+                        "reference_temp_c": float(d["temperature_c"]),
+                    }
+                    if d.get("soc_pct") is not None:
+                        rec["reference_soh_pct"] = float(d["soc_pct"])
+                    rows.append(rec)
+
+            distinct_temps = {round(r["reference_temp_c"], 2) for r in rows}
+            if len(rows) < 3 or len(distinct_temps) < 3:
+                raise RuntimeError(
+                    f"Need at least 3 runs at >= 3 distinct temperatures (with Temp °C entered) in data/runs/. "
+                    f"Currently found {len(rows)} labeled run(s) across {len(distinct_temps)} temperature(s).\n\n"
+                    "Use 'Run Offline Sweep (20°C→55°C)' to preview calibration right now."
+                )
+
+            sweep_df = pd.DataFrame(rows)
+            summary, plot_path = fit_calibration_and_ml(sweep_df, output_dir=CAL_DIR)
+            self.log(f"Fitted real-run calibration on {len(rows)} measurements -> {CAL_DIR}")
+            self.ui_queue.put(("done_cal", {"summary": summary, "plot_path": plot_path}))
+        except Exception as exc:
+            self.ui_queue.put(("error", str(exc)))
+
+    def on_push_cal_to_esp32(self) -> None:
+        if self.is_busy:
+            return
+        if not self.latest_cal_coeffs:
+            messagebox.showinfo(
+                "No Calibration Fit",
+                "Run 'Run Offline Sweep' or 'Fit Real Runs' first to compute calibration coefficients.",
+            )
+            return
+        self._set_busy(True, "● WRITING CAL", ACCENT_AMBER)
+        threading.Thread(target=self._worker_push_cal, daemon=True).start()
+
+    def _worker_push_cal(self) -> None:
+        try:
+            assert self.latest_cal_coeffs is not None
+            c2, c1, c0 = self.latest_cal_coeffs
+            port = self._resolve_selected_port()
+            baud = int(self.var_baud.get().strip())
+            cmd = f"CAL {c2:.6f} {c1:.6f} {c0:.6f}\n"
+            with serial.Serial(port, baud, timeout=2.0) as ser:
+                time.sleep(0.15)
+                ser.reset_input_buffer()
+                ser.write(cmd.encode("utf-8"))
+                reply = ser.readline().decode("utf-8", errors="ignore").strip()
+            self.log(f"Sent to {port}: {cmd.strip()} -> {reply or '(written)'}")
+            self.ui_queue.put(("flash_done", f"Calibration coefficients saved to ESP32 NVS on {port}."))
+        except Exception as exc:
+            self.ui_queue.put(("error", str(exc)))
+
+    def _load_existing_calibration(self) -> None:
+        for base in (CAL_DIR, VERIF_DIR):
+            summary_path = base / "calibration_summary.json"
+            plot_path = base / "temperature_calibration_sweep.png"
+            if summary_path.exists():
+                try:
+                    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                    self._apply_calibration_summary(summary, plot_path if plot_path.exists() else None)
+                    return
+                except Exception:
+                    pass
+
+    def _apply_calibration_summary(self, summary: Dict[str, Any], plot_path: Optional[Path]) -> None:
+        poly = summary.get("esp32_polynomial_calibration", {})
+        c2, c1, c0 = float(poly.get("c2", 0.0)), float(poly.get("c1", 0.0)), float(poly.get("c0", 0.0))
+        self.latest_cal_coeffs = (c2, c1, c0)
+        self.var_cal_eq.set(f"Temp(°C) = {c2:.5f}·Rs² + ({c1:.4f})·Rs + {c0:.2f}")
+
+        ml_t = summary.get("multivariate_ml_temperature", {})
+        scores = f"Poly R² = {poly.get('r2_score', '--')} (MAE = {poly.get('mae_deg_c', '--')} °C)  |  ML Ridge R² = {ml_t.get('r2_score', '--')}"
+        if "multivariate_ml_soh" in summary:
+            scores += f"  |  ML SoH R² = {summary['multivariate_ml_soh'].get('r2_score', '--')}"
+        self.var_cal_scores.set(scores)
+        self.var_cal_cmd.set(f"ESP32 Serial Command: {poly.get('esp32_serial_command', f'CAL {c2:.6f} {c1:.6f} {c0:.6f}')}")
+
+        if plot_path and plot_path.exists():
+            self.current_cal_plot_path = plot_path
+            self._cal_pil_image = Image.open(plot_path)
+            self._render_cal_plot_preview()
+
+    def _render_cal_plot_preview(self) -> None:
+        if self._cal_pil_image is None:
+            return
+        w = max(self.lbl_cal_plot.winfo_width(), 600)
+        h = max(self.lbl_cal_plot.winfo_height(), 280)
+        img_w, img_h = self._cal_pil_image.size
+        scale = min(w / img_w, h / img_h)
+        new_size = (max(1, int(img_w * scale)), max(1, int(img_h * scale)))
+        resized = self._cal_pil_image.resize(new_size, Image.Resampling.LANCZOS)
+        self._cal_tk_image = ImageTk.PhotoImage(resized)
+        self.lbl_cal_plot.configure(image=self._cal_tk_image, text="")
+
+    def on_open_cal_plot(self) -> None:
+        if self.current_cal_plot_path and self.current_cal_plot_path.exists():
+            os.startfile(str(self.current_cal_plot_path))  # type: ignore[attr-defined]
+        else:
+            messagebox.showinfo("No Calibration Plot", "Run calibration verification first to generate the plot.")
 
     # ------------------------------------------------------------------
     # Pulse Execution, Simulation & CSV Analysis
@@ -1584,7 +1920,7 @@ def main() -> None:
     if args.syntax_check:
         root.update_idletasks()
         assert len(app.metric_vars) == 8
-        assert len(app.notebook.tabs()) == 3
+        assert len(app.notebook.tabs()) == 4
         print("GUI_OK")
         root.destroy()
         sys.exit(0)

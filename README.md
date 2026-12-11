@@ -157,8 +157,12 @@ Connect your ESP32 board via USB and run:
 
 ### Step 2: Run a Live Battery Pulse Measurement
 
-#### Option A: Desktop Studio GUI (Recommended — Double-Click to Launch)
-Double-click **`Run_Battery_GUI.bat`** (or `Desktop\apps\Battery-EIS\0_Battery_Pulse_GUI.bat`) to launch the interactive desktop application without a console window—scan COM ports, check live Open-Circuit Voltage (`OCV`), enter your reference resistor $R_{\text{ref}}$ ($\Omega$), trigger the pulse, and **automatically view extracted parameters and diagnostic plots** as soon as the measurement finishes:
+#### Option A: Unified All-in-One Desktop Studio GUI (Recommended — Double-Click)
+Double-click **`Run_Battery_GUI.bat`** (or `Desktop\apps\Battery-EIS\0_Battery_Pulse_GUI.bat`) to launch everything from a **single 4-tab application** (and on a fresh PC with no `.venv`, it automatically invokes `Easy_Setup_Wizard.bat` first):
+1. **Control & Measure:** COM port scan, live `OCV` probe, $R_{\text{ref}}$ input, live interactive square-wave $I(t)/V(t)$ diagram, and pulse trigger / offline simulation.
+2. **Results & Interpretation:** Plain-English Diagnostic Summary, 8 self-explanatory metric cards, and embedded 4-panel plots.
+3. **Calibration & System:** Check environment health, compile/flash ESP32 firmware, run offline ($20\,^\circ\text{C} \to 55\,^\circ\text{C}$) or real-data temperature/SoH calibration, and push `CAL` coefficients to ESP32 NVS.
+4. **Visual Guide & Wiring:** Drawn 3-wire breadboard diagram, parameter selection rules with 1-click presets, and parameter interpretation cards.
 
 ```powershell
 # Double-click Run_Battery_GUI.bat in File Explorer, or run:

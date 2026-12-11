@@ -1,5 +1,5 @@
 @echo off
-title ESP32 Battery Pulse and EIS Studio GUI
+title ESP32 Battery Pulse and EIS Studio
 cd /d "%~dp0"
 
 if exist "%~dp0.venv\Scripts\pythonw.exe" (
@@ -13,8 +13,13 @@ if exist "%~dp0.venv\Scripts\python.exe" (
     exit /b %ERRORLEVEL%
 )
 
-echo [ERROR] Python virtual environment (.venv) not found.
-echo Please double-click Easy_Setup_Wizard.bat first to install everything automatically.
-echo.
+if exist "%~dp0Easy_Setup_Wizard.bat" (
+    echo [FIRST-TIME SETUP] Virtual environment ^(.venv^) not detected yet.
+    echo Launching Easy_Setup_Wizard.bat to install Python dependencies and build ESP32 firmware...
+    call "%~dp0Easy_Setup_Wizard.bat"
+    exit /b %ERRORLEVEL%
+)
+
+echo [ERROR] Neither .venv nor Easy_Setup_Wizard.bat was found in %~dp0.
 pause
 exit /b 1

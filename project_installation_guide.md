@@ -149,8 +149,8 @@ Verify all packages import cleanly:
 
 > **Safety Reminder:** Never connect batteries with $V_{\text{OCV}} > 3.3\text{ V}$ (such as $3.7\text{ V} - 4.2\text{ V}$ Li-ion or $9\text{ V}$ blocks) directly to ESP32 pins.
 
-### 4.2. Run a Live Pulse Measurement
-Double-click **`Run_Battery_GUI.bat`** in the project root (or launch via PowerShell):
+### 4.2. Launch the Unified All-in-One Desktop Studio
+Double-click **`Run_Battery_GUI.bat`** in the project root to control everything from **one 4-tab window** (Measure, Results & Plots, System Health / Firmware / Calibration, and Visual Wiring Guide). If `.venv` is not installed yet, it automatically launches `Easy_Setup_Wizard.bat` first:
 
 ```powershell
 # Recommended: Double-click Run_Battery_GUI.bat (or launch via PowerShell):
