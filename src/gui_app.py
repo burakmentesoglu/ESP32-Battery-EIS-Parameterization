@@ -1,18 +1,20 @@
 """
-Desktop GUI for ESP32 Battery Square-Wave Current Pulse & EIS Parameterization.
+Modern Desktop Studio for ESP32 Battery Square-Wave Current Pulse & EIS Parameterization.
 
-Provides:
-- Serial COM port detection, live OCV / PING probe, and optional PlatformIO firmware flash
-- Configurable Reference Resistor (R_ref in Ohms) with quick presets for coin & AA/AAA cells
-- Background pulse acquisition + automated parameter extraction (1-RC, 2-RC, EIS, DRT)
-- Automatic switch to the Results & Plots tab upon completion, plus offline simulation
-  and re-analysis of existing CSV captures.
+Designed for both engineering lab use and live demonstrations:
+- Tab 1 (Control & Measure): Serial detection, live OCV check, R_ref selector,
+  real-time interactive I(t)/V(t) square-wave protocol waveform diagram, and live telemetry log.
+- Tab 2 (Results & Interpretation): Plain-English diagnostic summary banner,
+  8 self-explanatory Randles / 2-RC / EIS / DRT metric cards, run history, and 4-panel plot viewer.
+- Tab 3 (Visual Guide & Wiring): Drawn 3-wire breadboard schematic, input parameter
+  selection rules with 1-click presets, and physical parameter interpretation guide.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import queue
 import subprocess
@@ -38,18 +40,24 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_ROOT / "config.json"
 RUNS_DIR = PROJECT_ROOT / "data" / "runs"
 
-# Color palette (Dark Slate Studio)
-BG_APP = "#0F172A"
-BG_CARD = "#1E293B"
-BG_INPUT = "#0B1220"
-BORDER_SUBTLE = "#334155"
+# Refined Dark Slate Studio Palette
+BG_APP = "#0B1120"
+BG_HEADER = "#111827"
+BG_CARD = "#172033"
+BG_CARD_ALT = "#1E293B"
+BG_INPUT = "#090E1A"
+BORDER_SUBTLE = "#2B3952"
+BORDER_ACTIVE = "#38BDF8"
 FG_PRIMARY = "#F8FAFC"
+FG_SECONDARY = "#CBD5E1"
 FG_MUTED = "#94A3B8"
 ACCENT_BLUE = "#38BDF8"
-ACCENT_BLUE_HOVER = "#0EA5E9"
+ACCENT_BLUE_DEEP = "#0284C7"
 ACCENT_GREEN = "#22C55E"
+ACCENT_GREEN_DEEP = "#16A34A"
 ACCENT_AMBER = "#F59E0B"
 ACCENT_RED = "#EF4444"
+ACCENT_PURPLE = "#A78BFA"
 
 
 def load_config() -> Dict[str, Any]:
@@ -90,8 +98,8 @@ class BatteryPulseGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("ESP32 Battery Pulse & EIS Parameterization Studio")
-        self.root.geometry("1220x820")
-        self.root.minsize(1040, 720)
+        self.root.geometry("1280x860")
+        self.root.minsize(1080, 740)
         self.root.configure(bg=BG_APP)
 
         self.cfg = load_config()
@@ -104,12 +112,15 @@ class BatteryPulseGUI:
         self.current_json_path: Optional[Path] = None
         self._pil_image: Optional[Image.Image] = None
         self._tk_image: Optional[ImageTk.PhotoImage] = None
+        self.proto_canvas: Optional[tk.Canvas] = None
+        self.wiring_canvas: Optional[tk.Canvas] = None
 
         self._configure_styles()
         self._build_variables()
         self._build_layout()
         self.scan_ports(silent=True)
         self.refresh_runs_list(select_latest=True)
+        self._draw_protocol_canvas()
         self.root.after(100, self._poll_ui_queue)
 
     # ------------------------------------------------------------------
@@ -125,43 +136,46 @@ class BatteryPulseGUI:
         style.configure("TFrame", background=BG_APP)
         style.configure("Card.TFrame", background=BG_CARD, relief="flat")
         style.configure("TLabel", background=BG_CARD, foreground=FG_PRIMARY, font=("Segoe UI", 10))
-        style.configure("AppTitle.TLabel", background=BG_APP, foreground=FG_PRIMARY, font=("Segoe UI", 16, "bold"))
-        style.configure("AppSub.TLabel", background=BG_APP, foreground=FG_MUTED, font=("Segoe UI", 9))
+        style.configure("AppTitle.TLabel", background=BG_HEADER, foreground=FG_PRIMARY, font=("Segoe UI", 15, "bold"))
+        style.configure("AppSub.TLabel", background=BG_HEADER, foreground=FG_MUTED, font=("Segoe UI", 9))
         style.configure("CardTitle.TLabel", background=BG_CARD, foreground=ACCENT_BLUE, font=("Segoe UI", 11, "bold"))
+        style.configure("CardSub.TLabel", background=BG_CARD, foreground=FG_MUTED, font=("Segoe UI", 9))
         style.configure("Muted.TLabel", background=BG_CARD, foreground=FG_MUTED, font=("Segoe UI", 9))
         style.configure("MetricTitle.TLabel", background=BG_INPUT, foreground=FG_MUTED, font=("Segoe UI", 8, "bold"))
         style.configure("MetricVal.TLabel", background=BG_INPUT, foreground=FG_PRIMARY, font=("Segoe UI", 13, "bold"))
         style.configure("MetricSub.TLabel", background=BG_INPUT, foreground=ACCENT_BLUE, font=("Segoe UI", 8))
+        style.configure("MetricExplain.TLabel", background=BG_INPUT, foreground=FG_MUTED, font=("Segoe UI", 8))
 
-        style.configure("TNotebook", background=BG_APP, borderwidth=0)
+        style.configure("TNotebook", background=BG_APP, borderwidth=0, tabmargins=(0, 6, 0, 0))
         style.configure(
             "TNotebook.Tab",
             background=BG_CARD,
             foreground=FG_MUTED,
-            padding=(16, 8),
+            padding=(18, 9),
             font=("Segoe UI", 10, "bold"),
             borderwidth=0,
         )
         style.map(
             "TNotebook.Tab",
-            background=[("selected", ACCENT_BLUE_HOVER)],
-            foreground=[("selected", "#FFFFFF")],
+            background=[("selected", ACCENT_BLUE_DEEP), ("active", BG_CARD_ALT)],
+            foreground=[("selected", "#FFFFFF"), ("active", FG_PRIMARY)],
         )
 
         style.configure(
             "TCombobox",
             fieldbackground=BG_INPUT,
-            background=BG_CARD,
+            background=BG_CARD_ALT,
             foreground=FG_PRIMARY,
             arrowcolor=FG_PRIMARY,
             bordercolor=BORDER_SUBTLE,
+            padding=4,
         )
         style.map("TCombobox", fieldbackground=[("readonly", BG_INPUT)], foreground=[("readonly", FG_PRIMARY)])
 
         style.configure(
             "TCheckbutton",
             background=BG_CARD,
-            foreground=FG_PRIMARY,
+            foreground=FG_SECONDARY,
             font=("Segoe UI", 9),
         )
         style.map("TCheckbutton", background=[("active", BG_CARD)])
@@ -172,7 +186,7 @@ class BatteryPulseGUI:
             background=ACCENT_BLUE,
             bordercolor=BORDER_SUBTLE,
             lightcolor=ACCENT_BLUE,
-            darkcolor=ACCENT_BLUE_HOVER,
+            darkcolor=ACCENT_BLUE_DEEP,
         )
 
     def _build_variables(self) -> None:
@@ -183,7 +197,7 @@ class BatteryPulseGUI:
         self.var_port = tk.StringVar(value="AUTO (Auto-Detect ESP32)")
         self.var_baud = tk.StringVar(value=str(ser_cfg.get("baud_rate", 921600)))
         self.var_r_ref = tk.StringVar(value=str(hw.get("r_ref_ohm", 470.0)))
-        self.var_r_ref_hint = tk.StringVar(value="Recommended for CR2032 / CR2025 coin cells (220 - 470 Ohm)")
+        self.var_r_ref_hint = tk.StringVar(value="Coin-cell sweet spot (~6.6 mA @ 3.1V) — clear RC drop on 12-bit ADC")
         self.var_temp_c = tk.StringVar(value="")
         self.var_soc_pct = tk.StringVar(value="")
 
@@ -195,16 +209,24 @@ class BatteryPulseGUI:
         self.var_auto_switch = tk.BooleanVar(value=True)
         self.var_save_cfg = tk.BooleanVar(value=True)
 
-        self.var_ocv_live = tk.StringVar(value="OCV Probe: Not checked")
-        self.var_phase_status = tk.StringVar(value="Ready. Connect ESP32 or use Simulate / Analyze CSV.")
+        self.var_ocv_live = tk.StringVar(value="OCV Probe: Not checked yet")
+        self.var_phase_status = tk.StringVar(value="Ready. Connect ESP32 or click 'Simulate Pulse' to test the workflow.")
         self.var_progress = tk.DoubleVar(value=0.0)
         self.var_run_select = tk.StringVar(value="")
-        self.var_run_meta = tk.StringVar(value="No run selected yet.")
-        self.var_budget_hint = tk.StringVar(value="ESP32 RAM Buffer: ~8,200 / 10,000 samples (OK)")
+        self.var_run_meta = tk.StringVar(value="No measurement loaded yet.")
+        self.var_diag_summary = tk.StringVar(
+            value="Run a pulse measurement or simulation to generate a plain-English electrochemical diagnosis."
+        )
+        self.var_budget_hint = tk.StringVar(value="ESP32 RAM Buffer: ~8,200 / 10,000 samples (8.0s total — OK)")
 
-        self.var_r_ref.trace_add("write", lambda *_: self._update_r_ref_hint())
+        self.var_r_ref.trace_add("write", lambda *_: self._on_param_edited())
         for v in (self.var_ocv_s, self.var_pulse_s, self.var_relax_s, self.var_rate_hz):
-            v.trace_add("write", lambda *_: self._update_budget_hint())
+            v.trace_add("write", lambda *_: self._on_param_edited())
+
+    def _on_param_edited(self) -> None:
+        self._update_r_ref_hint()
+        self._update_budget_hint()
+        self._draw_protocol_canvas()
 
     def _update_r_ref_hint(self) -> None:
         try:
@@ -212,13 +234,21 @@ class BatteryPulseGUI:
             if r <= 0:
                 self.var_r_ref_hint.set("Warning: R_ref must be positive (> 0 Ohm).")
             elif r < 90:
-                self.var_r_ref_hint.set(f"High current (~{3.1 / r * 1000:.1f} mA @ 3.1V). Verify GPIO 25 <= 40 mA max!")
+                self.var_r_ref_hint.set(
+                    f"High current (~{3.1 / r * 1000:.1f} mA @ 3.1V). Verify GPIO 25 stays <= 40 mA max!"
+                )
             elif r <= 180:
-                self.var_r_ref_hint.set(f"Good for AA/AAA Alkaline or NiMH cells (~{1.5 / r * 1000:.1f} mA @ 1.5V).")
+                self.var_r_ref_hint.set(
+                    f"AA / AAA Alkaline or NiMH preset (~{1.5 / r * 1000:.1f} mA @ 1.5V) — resolves low R_int."
+                )
             elif r <= 560:
-                self.var_r_ref_hint.set(f"Ideal for CR2032/CR2025 coin cells (~{3.1 / r * 1000:.1f} mA @ 3.1V).")
+                self.var_r_ref_hint.set(
+                    f"Coin-cell sweet spot (~{3.1 / r * 1000:.1f} mA @ 3.1V) — clear RC drop on 12-bit ADC."
+                )
             else:
-                self.var_r_ref_hint.set(f"Gentle pulse (~{3.1 / r * 1000:.1f} mA @ 3.1V); good for high-R cells.")
+                self.var_r_ref_hint.set(
+                    f"Gentle load (~{3.1 / r * 1000:.1f} mA @ 3.1V) — ideal for high-resistance / aged cells."
+                )
         except ValueError:
             self.var_r_ref_hint.set("Enter a numeric resistance in Ohms (e.g., 470).")
 
@@ -234,57 +264,32 @@ class BatteryPulseGUI:
                     f"Warning: ~{est:,} samples exceeds ESP32 10,000 RAM limit! Lower Sample Rate (e.g. 500 Hz) or duration."
                 )
             else:
-                self.var_budget_hint.set(f"ESP32 RAM Buffer: ~{est:,} / 10,000 samples ({total_s:.1f}s total - OK)")
+                self.var_budget_hint.set(f"ESP32 RAM Buffer: ~{est:,} / 10,000 samples ({total_s:.1f}s total — OK)")
         except ValueError:
             self.var_budget_hint.set("Enter numeric durations (s) and sample rate (Hz).")
 
     # ------------------------------------------------------------------
-    # UI Construction
+    # Reusable Modern UI Primitives
     # ------------------------------------------------------------------
-    def _build_layout(self) -> None:
-        header = tk.Frame(self.root, bg=BG_APP, padx=18, pady=12)
-        header.pack(fill="x")
-
-        title_box = tk.Frame(header, bg=BG_APP)
-        title_box.pack(side="left", fill="x", expand=True)
-        ttk.Label(title_box, text="ESP32 Battery Pulse & EIS Parameterization", style="AppTitle.TLabel").pack(anchor="w")
-        ttk.Label(
-            title_box,
-            text="Square-Wave Current Modulation (GPIO 25 + GPIO 34)  |  1-RC / 2-RC / EIS / DRT Analysis",
-            style="AppSub.TLabel",
-        ).pack(anchor="w", pady=(2, 0))
-
-        self.lbl_conn_badge = tk.Label(
-            header,
-            text="● IDLE",
-            bg=BG_CARD,
-            fg=ACCENT_BLUE,
-            font=("Segoe UI", 9, "bold"),
-            padx=12,
-            pady=6,
-            relief="flat",
-        )
-        self.lbl_conn_badge.pack(side="right")
-
-        self.notebook = ttk.Notebook(self.root)
-        self.notebook.pack(fill="both", expand=True, padx=16, pady=(0, 14))
-
-        self.tab_control = tk.Frame(self.notebook, bg=BG_APP)
-        self.tab_results = tk.Frame(self.notebook, bg=BG_APP)
-        self.tab_guide = tk.Frame(self.notebook, bg=BG_APP)
-        self.notebook.add(self.tab_control, text="  1. Control & Measure  ")
-        self.notebook.add(self.tab_results, text="  2. Results & Plots  ")
-        self.notebook.add(self.tab_guide, text="  3. Guide & Parameter Help  ")
-
-        self._build_control_tab()
-        self._build_results_tab()
-        self._build_guide_tab()
-
-    def _make_card(self, parent: tk.Widget, title: str) -> tk.Frame:
+    def _make_card(self, parent: tk.Widget, title: str, subtitle: Optional[str] = None, accent: str = ACCENT_BLUE) -> Tuple[tk.Frame, tk.Frame]:
         outer = tk.Frame(parent, bg=BORDER_SUBTLE, padx=1, pady=1)
-        inner = tk.Frame(outer, bg=BG_CARD, padx=14, pady=12)
+        inner = tk.Frame(outer, bg=BG_CARD, padx=14, pady=11)
         inner.pack(fill="both", expand=True)
-        ttk.Label(inner, text=title, style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
+
+        hdr = tk.Frame(inner, bg=BG_CARD)
+        hdr.pack(fill="x", pady=(0, 8))
+        bar = tk.Frame(hdr, bg=accent, width=3, height=16)
+        bar.pack(side="left", padx=(0, 8), fill="y")
+        title_col = tk.Frame(hdr, bg=BG_CARD)
+        title_col.pack(side="left", fill="x", expand=True)
+        tk.Label(
+            title_col, text=title, bg=BG_CARD, fg=FG_PRIMARY, font=("Segoe UI", 11, "bold")
+        ).pack(anchor="w")
+        if subtitle:
+            tk.Label(
+                title_col, text=subtitle, bg=BG_CARD, fg=FG_MUTED, font=("Segoe UI", 9)
+            ).pack(anchor="w")
+
         return outer, inner
 
     def _make_entry(self, parent: tk.Widget, var: tk.StringVar, width: int = 14, font_size: int = 10) -> tk.Entry:
@@ -307,27 +312,95 @@ class BatteryPulseGUI:
         parent: tk.Widget,
         text: str,
         cmd: Any,
-        bg: str = BORDER_SUBTLE,
+        bg: str = BG_CARD_ALT,
+        hover_bg: Optional[str] = None,
         fg: str = FG_PRIMARY,
         font: Tuple[Any, ...] = ("Segoe UI", 9, "bold"),
         padx: int = 12,
         pady: int = 6,
     ) -> tk.Button:
-        return tk.Button(
+        hover = hover_bg or ACCENT_BLUE_DEEP
+        btn = tk.Button(
             parent,
             text=text,
             command=cmd,
             bg=bg,
             fg=fg,
-            activebackground=ACCENT_BLUE_HOVER,
-            activeforeground="#FFFFFF",
+            activebackground=hover,
+            activeforeground=fg,
             relief="flat",
             cursor="hand2",
             font=font,
             padx=padx,
             pady=pady,
+            bd=0,
         )
+        btn.bind("<Enter>", lambda _e: btn.configure(bg=hover) if str(btn["state"]) == "normal" else None)
+        btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
+        return btn
 
+    # ------------------------------------------------------------------
+    # Top-Level Layout
+    # ------------------------------------------------------------------
+    def _build_layout(self) -> None:
+        header = tk.Frame(self.root, bg=BG_HEADER, padx=20, pady=12)
+        header.pack(fill="x")
+        tk.Frame(self.root, bg=BORDER_SUBTLE, height=1).pack(fill="x")
+
+        title_box = tk.Frame(header, bg=BG_HEADER)
+        title_box.pack(side="left", fill="x", expand=True)
+        ttk.Label(title_box, text="ESP32 Battery Pulse & EIS Studio", style="AppTitle.TLabel").pack(anchor="w")
+        ttk.Label(
+            title_box,
+            text="3-Wire Square-Wave Load Modulation (GPIO 25 + GPIO 34)  |  1-RC / 2-RC / FFT EIS / DRT Diagnostics",
+            style="AppSub.TLabel",
+        ).pack(anchor="w", pady=(2, 0))
+
+        right_hdr = tk.Frame(header, bg=BG_HEADER)
+        right_hdr.pack(side="right")
+        self._make_btn(
+            right_hdr,
+            "? Wiring & Guide",
+            lambda: self.notebook.select(self.tab_guide),
+            bg=BG_CARD_ALT,
+            hover_bg=BORDER_SUBTLE,
+            fg=ACCENT_BLUE,
+            font=("Segoe UI", 9, "bold"),
+            padx=11,
+            pady=5,
+        ).pack(side="left", padx=(0, 10))
+
+        self.lbl_conn_badge = tk.Label(
+            right_hdr,
+            text="● READY",
+            bg=BG_CARD,
+            fg=ACCENT_GREEN,
+            font=("Segoe UI", 9, "bold"),
+            padx=13,
+            pady=6,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=BORDER_SUBTLE,
+        )
+        self.lbl_conn_badge.pack(side="left")
+
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill="both", expand=True, padx=16, pady=(4, 14))
+
+        self.tab_control = tk.Frame(self.notebook, bg=BG_APP)
+        self.tab_results = tk.Frame(self.notebook, bg=BG_APP)
+        self.tab_guide = tk.Frame(self.notebook, bg=BG_APP)
+        self.notebook.add(self.tab_control, text="  1. Control & Measure  ")
+        self.notebook.add(self.tab_results, text="  2. Results & Interpretation  ")
+        self.notebook.add(self.tab_guide, text="  3. Visual Guide & Wiring  ")
+
+        self._build_control_tab()
+        self._build_results_tab()
+        self._build_guide_tab()
+
+    # ------------------------------------------------------------------
+    # Tab 1: Control & Measure
+    # ------------------------------------------------------------------
     def _build_control_tab(self) -> None:
         container = tk.Frame(self.tab_control, bg=BG_APP, pady=10)
         container.pack(fill="both", expand=True)
@@ -342,106 +415,147 @@ class BatteryPulseGUI:
         right_col.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
 
         # --- Card 1: Hardware / COM Port ---
-        c_hw_out, c_hw = self._make_card(left_col, "ESP32 Hardware Connection")
-        c_hw_out.pack(fill="x", pady=(0, 10))
+        c_hw_out, c_hw = self._make_card(
+            left_col,
+            "1. ESP32 Hardware Link",
+            "Auto-detect USB-UART bridge, check resting voltage (OCV), or upload firmware",
+            accent=ACCENT_BLUE,
+        )
+        c_hw_out.pack(fill="x", pady=(0, 9))
 
         row_port = tk.Frame(c_hw, bg=BG_CARD)
         row_port.pack(fill="x", pady=(0, 8))
-        ttk.Label(row_port, text="Serial Port:").pack(side="left")
-        self.cmb_port = ttk.Combobox(row_port, textvariable=self.var_port, state="readonly", width=34)
+        ttk.Label(row_port, text="COM Port:").pack(side="left")
+        self.cmb_port = ttk.Combobox(row_port, textvariable=self.var_port, state="readonly", width=32)
         self.cmb_port.pack(side="left", padx=8, fill="x", expand=True)
-        self._make_btn(row_port, "Scan", lambda: self.scan_ports(silent=False)).pack(side="left")
+        self._make_btn(row_port, "Scan", lambda: self.scan_ports(silent=False), bg=BG_CARD_ALT).pack(side="left")
 
         row_hw_btns = tk.Frame(c_hw, bg=BG_CARD)
         row_hw_btns.pack(fill="x")
-        self._make_btn(row_hw_btns, "Check OCV / Ping", self.on_check_ocv, bg="#1D4ED8").pack(side="left", padx=(0, 8))
-        self._make_btn(row_hw_btns, "Flash ESP32 Firmware", self.on_flash_firmware, bg="#334155").pack(side="left")
-        ttk.Label(row_hw_btns, textvariable=self.var_ocv_live, style="Muted.TLabel").pack(side="right")
+        self._make_btn(
+            row_hw_btns, "Check OCV / Ping", self.on_check_ocv, bg=ACCENT_BLUE_DEEP, hover_bg="#0369A1"
+        ).pack(side="left", padx=(0, 8))
+        self._make_btn(row_hw_btns, "Flash Firmware", self.on_flash_firmware, bg=BG_CARD_ALT).pack(side="left")
+        tk.Label(
+            row_hw_btns, textvariable=self.var_ocv_live, bg=BG_CARD, fg=ACCENT_BLUE, font=("Consolas", 9, "bold")
+        ).pack(side="right")
 
-        # --- Card 2: Reference Resistor & Cell Metadata ---
-        c_ref_out, c_ref = self._make_card(left_col, "Reference Resistor (R_ref) & Cell Conditions")
-        c_ref_out.pack(fill="x", pady=(0, 10))
+        # --- Card 2: Reference Resistor & Cell Conditions ---
+        c_ref_out, c_ref = self._make_card(
+            left_col,
+            "2. Reference Resistor (R_ref) & Cell Info",
+            "Sets pulse load current I = V / R_ref (keep <= 40 mA on ESP32 GPIO 25, cell <= 3.3V)",
+            accent=ACCENT_GREEN,
+        )
+        c_ref_out.pack(fill="x", pady=(0, 9))
 
         row_rref = tk.Frame(c_ref, bg=BG_CARD)
-        row_rref.pack(fill="x", pady=(0, 6))
-        ttk.Label(row_rref, text="Reference Resistor R_ref (Ω):", font=("Segoe UI", 10, "bold")).pack(side="left")
-        self.ent_r_ref = self._make_entry(row_rref, self.var_r_ref, width=12, font_size=13)
+        row_rref.pack(fill="x", pady=(0, 5))
+        ttk.Label(row_rref, text="R_ref (Ohms):", font=("Segoe UI", 10, "bold")).pack(side="left")
+        self.ent_r_ref = self._make_entry(row_rref, self.var_r_ref, width=10, font_size=13)
         self.ent_r_ref.pack(side="left", padx=10, ipady=3)
         ttk.Checkbutton(row_rref, text="Save as default", variable=self.var_save_cfg).pack(side="left")
 
-        ttk.Label(c_ref, textvariable=self.var_r_ref_hint, style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
+        tk.Label(
+            c_ref, textvariable=self.var_r_ref_hint, bg=BG_CARD, fg=FG_SECONDARY, font=("Segoe UI", 9), anchor="w"
+        ).pack(fill="x", pady=(0, 7))
 
         row_presets = tk.Frame(c_ref, bg=BG_CARD)
-        row_presets.pack(fill="x", pady=(0, 10))
+        row_presets.pack(fill="x", pady=(0, 8))
         ttk.Label(row_presets, text="Presets:", style="Muted.TLabel").pack(side="left", padx=(0, 6))
-        for val, label in [("100", "100 Ω (AA)"), ("220", "220 Ω (Coin)"), ("330", "330 Ω"), ("470", "470 Ω (CR2032)"), ("990", "990 Ω")]:
+        for val, label in [("100", "100Ω AA"), ("220", "220Ω Coin"), ("330", "330Ω"), ("470", "470Ω CR2032"), ("990", "990Ω")]:
             self._make_btn(
                 row_presets,
                 label,
                 lambda v=val: self.var_r_ref.set(v),
                 bg=BG_INPUT,
+                hover_bg=BG_CARD_ALT,
                 fg=ACCENT_BLUE,
                 font=("Segoe UI", 8, "bold"),
                 padx=8,
                 pady=3,
-            ).pack(side="left", padx=3)
+            ).pack(side="left", padx=2)
 
         row_meta = tk.Frame(c_ref, bg=BG_CARD)
         row_meta.pack(fill="x")
         ttk.Label(row_meta, text="Temperature (°C, opt):").pack(side="left")
-        self._make_entry(row_meta, self.var_temp_c, width=8).pack(side="left", padx=(6, 16), ipady=2)
+        self._make_entry(row_meta, self.var_temp_c, width=7).pack(side="left", padx=(6, 16), ipady=2)
         ttk.Label(row_meta, text="SoC (%, opt):").pack(side="left")
-        self._make_entry(row_meta, self.var_soc_pct, width=8).pack(side="left", padx=6, ipady=2)
+        self._make_entry(row_meta, self.var_soc_pct, width=7).pack(side="left", padx=6, ipady=2)
 
-        # --- Card 3: Pulse Protocol Timings ---
-        c_proto_out, c_proto = self._make_card(left_col, "Square-Wave Pulse Protocol Timings")
-        c_proto_out.pack(fill="x")
+        # --- Card 3: Square-Wave Protocol + Live Waveform Preview ---
+        c_proto_out, c_proto = self._make_card(
+            left_col,
+            "3. Square-Wave Current Protocol & Live Waveform Preview",
+            "3-Phase sequence: Phase 0 High-Z (V_OCV) -> Phase 1 Load LOW (Rs/RC) -> Phase 2 Recovery (2-RC/DRT)",
+            accent=ACCENT_PURPLE,
+        )
+        c_proto_out.pack(fill="both", expand=True)
 
         grid_p = tk.Frame(c_proto, bg=BG_CARD)
         grid_p.pack(fill="x")
         specs = [
-            ("High-Z OCV Hold (s):", self.var_ocv_s, 0, 0),
+            ("OCV Hold (s):", self.var_ocv_s, 0, 0),
             ("Pulse Width (s):", self.var_pulse_s, 0, 2),
-            ("Relaxation Recovery (s):", self.var_relax_s, 1, 0),
+            ("Relaxation (s):", self.var_relax_s, 1, 0),
             ("Sample Rate (Hz):", self.var_rate_hz, 1, 2),
         ]
         for lbl, var, r, c in specs:
-            ttk.Label(grid_p, text=lbl).grid(row=r, column=c, sticky="w", padx=(0, 6), pady=4)
-            self._make_entry(grid_p, var, width=9).grid(row=r, column=c + 1, sticky="w", padx=(0, 18), pady=4, ipady=2)
+            ttk.Label(grid_p, text=lbl).grid(row=r, column=c, sticky="w", padx=(0, 6), pady=3)
+            self._make_entry(grid_p, var, width=8).grid(row=r, column=c + 1, sticky="w", padx=(0, 16), pady=3, ipady=2)
 
-        ttk.Label(
-            c_proto,
-            text="Timing Diagram: [Phase 0: High-Z OCV] -> [Phase 1: LOW Pulse via R_ref] -> [Phase 2: High-Z Relaxation]",
-            style="Muted.TLabel",
-        ).pack(anchor="w", pady=(6, 2))
+        self.proto_canvas = tk.Canvas(
+            c_proto, bg=BG_INPUT, height=165, highlightthickness=1, highlightbackground=BORDER_SUBTLE
+        )
+        self.proto_canvas.pack(fill="both", expand=True, pady=(8, 6))
+        self.proto_canvas.bind("<Configure>", lambda _e: self._draw_protocol_canvas())
+
         ttk.Label(c_proto, textvariable=self.var_budget_hint, style="Muted.TLabel").pack(anchor="w")
 
         # --- Right Column Top: Execution & Progress ---
-        c_run_out, c_run = self._make_card(right_col, "Execute Pulse & Parameter Extraction")
-        c_run_out.pack(fill="x", pady=(0, 10))
+        c_run_out, c_run = self._make_card(
+            right_col,
+            "4. Run Pulse Measurement or Offline Demo",
+            "Automatically extracts 1-RC, 2-RC, FFT EIS, DRT & Energetics and opens Results",
+            accent=ACCENT_GREEN,
+        )
+        c_run_out.pack(fill="x", pady=(0, 9))
 
         self.btn_run_pulse = self._make_btn(
             c_run,
-            "▶  SEND PULSE & EXTRACT PARAMETERS",
+            "▶  SEND SQUARE-WAVE PULSE & EXTRACT PARAMETERS",
             self.on_run_pulse,
             bg=ACCENT_GREEN,
-            fg="#052E16",
-            font=("Segoe UI", 12, "bold"),
+            hover_bg=ACCENT_GREEN_DEEP,
+            fg="#032010",
+            font=("Segoe UI", 11, "bold"),
             padx=16,
             pady=12,
         )
-        self.btn_run_pulse.pack(fill="x", pady=(0, 10))
+        self.btn_run_pulse.pack(fill="x", pady=(0, 9))
 
         row_alt = tk.Frame(c_run, bg=BG_CARD)
-        row_alt.pack(fill="x", pady=(0, 10))
-        self.btn_sim = self._make_btn(row_alt, "Simulate Pulse (No Hardware)", self.on_run_simulation, bg="#1D4ED8")
+        row_alt.pack(fill="x", pady=(0, 8))
+        self.btn_sim = self._make_btn(
+            row_alt,
+            "Simulate Pulse (No Hardware Needed)",
+            self.on_run_simulation,
+            bg=ACCENT_BLUE_DEEP,
+            hover_bg="#0369A1",
+        )
         self.btn_sim.pack(side="left", padx=(0, 8), fill="x", expand=True)
-        self.btn_csv = self._make_btn(row_alt, "Analyze Existing CSV...", self.on_analyze_csv, bg="#334155")
+        self.btn_csv = self._make_btn(
+            row_alt,
+            "Analyze Existing CSV...",
+            self.on_analyze_csv,
+            bg=BG_CARD_ALT,
+            hover_bg=BORDER_SUBTLE,
+        )
         self.btn_csv.pack(side="left", fill="x", expand=True)
 
         ttk.Checkbutton(
             c_run,
-            text="Automatically switch to 'Results & Plots' tab when finished",
+            text="Auto-switch to '2. Results & Interpretation' tab on completion",
             variable=self.var_auto_switch,
         ).pack(anchor="w", pady=(0, 8))
 
@@ -456,77 +570,207 @@ class BatteryPulseGUI:
         self.progress.pack(fill="x")
 
         # --- Right Column Bottom: Live Console Log ---
-        c_log_out, c_log = self._make_card(right_col, "Live Acquisition & Extraction Log")
+        c_log_out, c_log = self._make_card(
+            right_col,
+            "5. Live Telemetry & Extraction Log",
+            "Real-time serial handshake, sample counts, and fitted circuit output",
+            accent=ACCENT_AMBER,
+        )
         c_log_out.pack(fill="both", expand=True)
 
         self.txt_log = scrolledtext.ScrolledText(
             c_log,
             bg=BG_INPUT,
-            fg="#CBD5E1",
+            fg=FG_SECONDARY,
             insertbackground=FG_PRIMARY,
             relief="flat",
             font=("Consolas", 9),
             wrap="word",
-            height=14,
+            height=13,
+            highlightthickness=1,
+            highlightbackground=BORDER_SUBTLE,
         )
         self.txt_log.pack(fill="both", expand=True)
         self.txt_log.configure(state="disabled")
 
+    def _draw_protocol_canvas(self) -> None:
+        c = self.proto_canvas
+        if c is None:
+            return
+        w = max(c.winfo_width(), 440)
+        h = max(c.winfo_height(), 155)
+        c.delete("all")
+
+        try:
+            ocv_s = max(0.1, float(self.var_ocv_s.get()))
+            pulse_s = max(0.1, float(self.var_pulse_s.get()))
+            relax_s = max(0.1, float(self.var_relax_s.get()))
+        except ValueError:
+            ocv_s, pulse_s, relax_s = 2.0, 1.0, 5.0
+        try:
+            r_ref = max(1.0, float(self.var_r_ref.get()))
+        except ValueError:
+            r_ref = 470.0
+
+        total_s = ocv_s + pulse_s + relax_s
+        i_est_ma = (3.1 / r_ref) * 1000.0
+        pad_l, pad_r = 48, 16
+        plot_w = max(120, w - pad_l - pad_r)
+
+        def x_at(t: float) -> float:
+            return pad_l + (t / total_s) * plot_w
+
+        x0, x1, x2, x3 = x_at(0.0), x_at(ocv_s), x_at(ocv_s + pulse_s), x_at(total_s)
+
+        # Split vertically: Top = Applied Current I(t), Bottom = Voltage Response V(t)
+        i_top, i_bot = 22, int(h * 0.43)
+        v_top, v_bot = int(h * 0.56), h - 22
+
+        # Phase background shading
+        c.create_rectangle(x0, i_top - 4, x1, v_bot, fill="#0D1628", outline="")
+        c.create_rectangle(x1, i_top - 4, x2, v_bot, fill="#122620", outline="")
+        c.create_rectangle(x2, i_top - 4, x3, v_bot, fill="#16142B", outline="")
+
+        # Phase boundaries
+        for xv in (x1, x2):
+            c.create_line(xv, i_top - 4, xv, v_bot, fill=BORDER_SUBTLE, dash=(3, 3))
+
+        # Titles for top & bottom waveforms
+        c.create_text(8, (i_top + i_bot) // 2, text="I(t)\nLoad", fill=ACCENT_GREEN, font=("Consolas", 8, "bold"), anchor="w")
+        c.create_text(8, (v_top + v_bot) // 2, text="V(t)\nBat", fill=ACCENT_BLUE, font=("Consolas", 8, "bold"), anchor="w")
+
+        # Applied Square-Wave Current I(t)
+        i_y0 = i_bot - 4
+        i_y1 = i_top + 6
+        c.create_line(x0, i_y0, x1, i_y0, x1, i_y1, x2, i_y1, x2, i_y0, x3, i_y0, fill=ACCENT_GREEN, width=2.5)
+        c.create_text((x1 + x2) / 2, i_y1 - 8, text=f"~{i_est_ma:.1f} mA", fill=ACCENT_GREEN, font=("Consolas", 8, "bold"))
+
+        # Battery Terminal Voltage V(t) with vertical Ohmic drop + exponential RC + recovery
+        v_hi = v_top + 6
+        v_0plus = v_top + int((v_bot - v_top) * 0.36)
+        v_low = v_bot - 6
+        pts: List[float] = [x0, v_hi, x1, v_hi, x1, v_0plus]
+        steps_p = 18
+        for k in range(1, steps_p + 1):
+            frac = k / steps_p
+            xk = x1 + frac * (x2 - x1)
+            yk = v_low - (v_low - v_0plus) * math.exp(-3.2 * frac)
+            pts.extend([xk, yk])
+        # Recovery jump + 2-RC exponential relaxation
+        v_rec_jump = v_low - (v_low - v_hi) * 0.30
+        pts.extend([x2, v_rec_jump])
+        steps_r = 28
+        for k in range(1, steps_r + 1):
+            frac = k / steps_r
+            xk = x2 + frac * (x3 - x2)
+            yk = v_hi + (v_rec_jump - v_hi) * math.exp(-3.0 * frac)
+            pts.extend([xk, yk])
+        c.create_line(*pts, fill=ACCENT_BLUE, width=2.3, smooth=False)
+
+        # Callouts explaining what happens visually
+        c.create_text((x0 + x1) / 2, 10, text=f"Phase 0: High-Z ({ocv_s:g}s)", fill=FG_MUTED, font=("Segoe UI", 8, "bold"))
+        c.create_text((x1 + x2) / 2, 10, text=f"Pulse ({pulse_s:g}s)", fill=ACCENT_GREEN, font=("Segoe UI", 8, "bold"))
+        c.create_text((x2 + x3) / 2, 10, text=f"Phase 2: Relax ({relax_s:g}s)", fill=ACCENT_PURPLE, font=("Segoe UI", 8, "bold"))
+
+        c.create_text(x1 + 4, (v_hi + v_0plus) / 2, text="R_s drop", fill=ACCENT_AMBER, font=("Consolas", 8, "bold"), anchor="w")
+        c.create_text((x2 + x3) / 2, v_bot - 8, text="2-RC Recovery -> R_ct, C_dl, DRT", fill=FG_MUTED, font=("Segoe UI", 8))
+
+        # Bottom time axis
+        c.create_text(x0, h - 8, text="0s", fill=FG_MUTED, font=("Consolas", 8))
+        c.create_text(x1, h - 8, text=f"{ocv_s:g}s", fill=FG_MUTED, font=("Consolas", 8))
+        c.create_text(x2, h - 8, text=f"{ocv_s + pulse_s:g}s", fill=FG_MUTED, font=("Consolas", 8))
+        c.create_text(x3 - 4, h - 8, text=f"{total_s:g}s", fill=FG_MUTED, font=("Consolas", 8), anchor="e")
+
+    # ------------------------------------------------------------------
+    # Tab 2: Results & Interpretation
+    # ------------------------------------------------------------------
     def _build_results_tab(self) -> None:
         container = tk.Frame(self.tab_results, bg=BG_APP, pady=10)
         container.pack(fill="both", expand=True)
 
         # Top toolbar
-        top_out, top_bar = self._make_card(container, "Measurement Run Selector & Exports")
-        top_out.pack(fill="x", pady=(0, 10))
+        top_out, top_bar = self._make_card(
+            container,
+            "Run History & Export Controls",
+            "Browse saved tests in data/runs/ or open full-resolution files directly",
+            accent=ACCENT_BLUE,
+        )
+        top_out.pack(fill="x", pady=(0, 8))
 
         row_top = tk.Frame(top_bar, bg=BG_CARD)
         row_top.pack(fill="x")
         ttk.Label(row_top, text="Saved Run:").pack(side="left")
-        self.cmb_runs = ttk.Combobox(row_top, textvariable=self.var_run_select, state="readonly", width=36)
+        self.cmb_runs = ttk.Combobox(row_top, textvariable=self.var_run_select, state="readonly", width=34)
         self.cmb_runs.pack(side="left", padx=8)
         self.cmb_runs.bind("<<ComboboxSelected>>", lambda _e: self.on_select_run())
 
         self._make_btn(row_top, "Refresh", lambda: self.refresh_runs_list(select_latest=False)).pack(side="left", padx=(0, 8))
-        self._make_btn(row_top, "Open Full-Res Plot", self.on_open_plot, bg="#1D4ED8").pack(side="left", padx=(0, 6))
+        self._make_btn(row_top, "Open Full-Res Plot", self.on_open_plot, bg=ACCENT_BLUE_DEEP, hover_bg="#0369A1").pack(
+            side="left", padx=(0, 6)
+        )
         self._make_btn(row_top, "Open Run Folder", self.on_open_folder).pack(side="left", padx=(0, 6))
         self._make_btn(row_top, "Open JSON", self.on_open_json).pack(side="left", padx=(0, 6))
         self._make_btn(row_top, "Analyze CSV...", self.on_analyze_csv).pack(side="right")
 
         ttk.Label(top_bar, textvariable=self.var_run_meta, style="Muted.TLabel").pack(anchor="w", pady=(6, 0))
 
-        # Metric cards grid (2 rows x 4 columns)
+        # Plain-English Diagnostic Summary Banner
+        diag_outer = tk.Frame(container, bg=ACCENT_BLUE_DEEP, padx=1, pady=1)
+        diag_outer.pack(fill="x", pady=(0, 8))
+        diag_inner = tk.Frame(diag_outer, bg="#0F1F38", padx=12, pady=8)
+        diag_inner.pack(fill="x")
+        tk.Label(
+            diag_inner, text="DIAGNOSTIC SUMMARY:", bg="#0F1F38", fg=ACCENT_BLUE, font=("Segoe UI", 9, "bold")
+        ).pack(side="left", padx=(0, 8))
+        tk.Label(
+            diag_inner,
+            textvariable=self.var_diag_summary,
+            bg="#0F1F38",
+            fg=FG_PRIMARY,
+            font=("Segoe UI", 9),
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+
+        # Self-Explanatory Metric Cards Grid (2 rows x 4 columns)
         metrics_frame = tk.Frame(container, bg=BG_APP)
-        metrics_frame.pack(fill="x", pady=(0, 10))
+        metrics_frame.pack(fill="x", pady=(0, 8))
         for col_idx in range(4):
             metrics_frame.columnconfigure(col_idx, weight=1, uniform="mcol")
 
         self.metric_vars: Dict[str, Tuple[tk.StringVar, tk.StringVar]] = {}
         card_defs = [
-            ("v_ocv", "OPEN-CIRCUIT VOLTAGE (V_OCV)"),
-            ("i_pulse", "MEAN PULSE CURRENT (I_pulse)"),
-            ("r_s", "OHMIC RESISTANCE (R_s)"),
-            ("r_ct", "CHARGE-TRANSFER (R_ct)"),
-            ("c_dl", "DOUBLE-LAYER CAP (C_dl)"),
-            ("two_rc", "2-RC RELAXATION (τ₁ / τ₂)"),
-            ("eis", "EIS SYNTHETIC FIT (R₀ / R₁)"),
-            ("energy", "PULSE CHARGE & POWER"),
+            ("v_ocv", "OPEN-CIRCUIT VOLTAGE (V_OCV)", "Resting potential -> State of Charge (SoC)", ACCENT_BLUE),
+            ("i_pulse", "MEAN PULSE CURRENT (I_pulse)", "Controlled square-wave draw via R_ref", ACCENT_GREEN),
+            ("r_s", "OHMIC RESISTANCE (R_s)", "Instant drop -> Core temperature & contacts", ACCENT_AMBER),
+            ("r_ct", "CHARGE-TRANSFER (R_ct)", "Kinetic arc -> Electrode aging & SoH", ACCENT_RED),
+            ("c_dl", "DOUBLE-LAYER CAP (C_dl)", "Surface area & electrolyte pore wetting", ACCENT_PURPLE),
+            ("two_rc", "2-RC RELAXATION (τ₁ / τ₂)", "Fast SEI surface vs. slow ion diffusion", ACCENT_BLUE),
+            ("eis", "EIS NYQUIST FIT (R₀ / R₁)", "Harmonic FFT Z(f) & peak phase freq", ACCENT_GREEN),
+            ("energy", "PULSE CHARGE & POWER", "Delivered mC / mJ & peak matched P_max", ACCENT_AMBER),
         ]
-        for idx, (key, title) in enumerate(card_defs):
+        for idx, (key, title, explain, accent_clr) in enumerate(card_defs):
             r, c = divmod(idx, 4)
             outer = tk.Frame(metrics_frame, bg=BORDER_SUBTLE, padx=1, pady=1)
             outer.grid(row=r, column=c, sticky="nsew", padx=4, pady=4)
-            box = tk.Frame(outer, bg=BG_INPUT, padx=10, pady=8)
+            top_strip = tk.Frame(outer, bg=accent_clr, height=2)
+            top_strip.pack(fill="x")
+            box = tk.Frame(outer, bg=BG_INPUT, padx=10, pady=7)
             box.pack(fill="both", expand=True)
             v_main = tk.StringVar(value="--")
             v_sub = tk.StringVar(value="--")
             self.metric_vars[key] = (v_main, v_sub)
             ttk.Label(box, text=title, style="MetricTitle.TLabel").pack(anchor="w")
             ttk.Label(box, textvariable=v_main, style="MetricVal.TLabel").pack(anchor="w", pady=(2, 0))
-            ttk.Label(box, textvariable=v_sub, style="MetricSub.TLabel").pack(anchor="w", pady=(1, 0))
+            ttk.Label(box, textvariable=v_sub, style="MetricSub.TLabel").pack(anchor="w", pady=(1, 2))
+            ttk.Label(box, text=explain, style="MetricExplain.TLabel").pack(anchor="w")
 
         # Embedded Plot Preview Card
-        plot_out, plot_card = self._make_card(container, "4-Panel Diagnostic Plot Preview (Click Image to Open Full Resolution)")
+        plot_out, plot_card = self._make_card(
+            container,
+            "4-Panel Diagnostic Plot Preview",
+            "Panel 1: V(t) & R_s/RC Fit | Panel 2: 2-RC Relaxation | Panel 3: Nyquist & Bode EIS | Panel 4: DRT Fingerprint (click to enlarge)",
+            accent=ACCENT_PURPLE,
+        )
         plot_out.pack(fill="both", expand=True)
 
         self.lbl_plot = tk.Label(
@@ -541,6 +785,9 @@ class BatteryPulseGUI:
         self.lbl_plot.bind("<Button-1>", lambda _e: self.on_open_plot())
         self.lbl_plot.bind("<Configure>", lambda _e: self._render_plot_preview())
 
+    # ------------------------------------------------------------------
+    # Tab 3: Visual Guide & Wiring
+    # ------------------------------------------------------------------
     def _apply_protocol_preset(self, r_ref: str, ocv_s: str, pulse_s: str, relax_s: str, rate_hz: str, label: str) -> None:
         self.var_r_ref.set(r_ref)
         self.var_ocv_s.set(ocv_s)
@@ -557,15 +804,39 @@ class BatteryPulseGUI:
         container.columnconfigure(1, weight=1, uniform="gcol")
         container.rowconfigure(0, weight=1)
 
-        # Left Panel: Input Parameter Selection Rules + Presets
-        left_out, left_card = self._make_card(container, "How to Choose Square-Wave Pulse Input Parameters")
-        left_out.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        left_col = tk.Frame(container, bg=BG_APP)
+        left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
 
-        row_presets = tk.Frame(left_card, bg=BG_CARD)
-        row_presets.pack(fill="x", pady=(0, 8))
-        ttk.Label(row_presets, text="One-Click Presets:", style="Muted.TLabel").pack(anchor="w", pady=(0, 4))
-        btn_bar = tk.Frame(row_presets, bg=BG_CARD)
-        btn_bar.pack(fill="x")
+        right_col = tk.Frame(container, bg=BG_APP)
+        right_col.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+
+        # Top-Left Card: Drawn 3-Wire Breadboard Schematic
+        c_wire_out, c_wire = self._make_card(
+            left_col,
+            "Minimalist 3-Wire + 1-Resistor Breadboard Topology",
+            "Only 1x ESP32 + 1x R_ref — connect ONLY cells with V_OCV <= 3.3 V directly",
+            accent=ACCENT_AMBER,
+        )
+        c_wire_out.pack(fill="x", pady=(0, 9))
+
+        self.wiring_canvas = tk.Canvas(
+            c_wire, bg=BG_INPUT, height=168, highlightthickness=1, highlightbackground=BORDER_SUBTLE
+        )
+        self.wiring_canvas.pack(fill="x")
+        self.wiring_canvas.bind("<Configure>", lambda _e: self._draw_wiring_diagram())
+        self._draw_wiring_diagram()
+
+        # Bottom-Left Card: Square-Wave Input Parameter Playbook + Presets
+        c_in_out, c_in = self._make_card(
+            left_col,
+            "How to Choose Square-Wave Pulse Parameters",
+            "Click any preset below to load validated settings straight into Tab 1",
+            accent=ACCENT_BLUE,
+        )
+        c_in_out.pack(fill="both", expand=True)
+
+        btn_bar = tk.Frame(c_in, bg=BG_CARD)
+        btn_bar.pack(fill="x", pady=(0, 8))
         presets = [
             ("CR2032 Coin (470Ω, 2/1/5s @1kHz)", "470", "2.0", "1.0", "5.0", "1000"),
             ("AA / AAA (100Ω, 2/1/5s @1kHz)", "100", "2.0", "1.0", "5.0", "1000"),
@@ -578,6 +849,7 @@ class BatteryPulseGUI:
                 lbl,
                 lambda a=rr, b=ocv, c=pls, d=rlx, e=rt, n=lbl: self._apply_protocol_preset(a, b, c, d, e, n),
                 bg=BG_INPUT,
+                hover_bg=ACCENT_BLUE_DEEP,
                 fg=ACCENT_BLUE,
                 font=("Segoe UI", 8, "bold"),
                 padx=8,
@@ -585,80 +857,151 @@ class BatteryPulseGUI:
             ).pack(side="left", padx=(0, 5), pady=2)
 
         txt_in = scrolledtext.ScrolledText(
-            left_card, bg=BG_INPUT, fg="#E2E8F0", relief="flat", font=("Consolas", 9), wrap="word"
+            c_in,
+            bg=BG_INPUT,
+            fg=FG_SECONDARY,
+            relief="flat",
+            font=("Segoe UI", 9),
+            wrap="word",
+            highlightthickness=1,
+            highlightbackground=BORDER_SUBTLE,
+            padx=8,
+            pady=6,
         )
         txt_in.pack(fill="both", expand=True)
         txt_in.insert(
             "end",
             (
-                "WHY A SQUARE-WAVE CURRENT PULSE?\n"
-                "ESP32 GPIO 25 switches between High-Z (INPUT) and 0 V (OUTPUT LOW) through R_ref.\n"
-                "This draws a crisp square current step I(t) = V(t)/R_ref without injecting external\n"
-                "voltage into the cell. By Fourier theory, the sharp edge excites many frequencies\n"
-                "at once—giving time-domain RC fits AND frequency-domain EIS from one capture.\n\n"
+                "WHY A SQUARE-WAVE CURRENT LOAD PULSE?\n"
+                "GPIO 25 toggles between High-Z (open) and 0 V (GND sink) through R_ref. This draws a crisp "
+                "square current step from the cell itself—simultaneously exciting many harmonic frequencies "
+                "(Fourier theory) so one 8s test yields both time-domain RC fits and Nyquist EIS.\n\n"
                 "1) Reference Resistor R_ref (Ohms):\n"
-                "   Controls pulse current amplitude: I_pulse ~= V_OCV / (R_ref + R_int).\n"
-                "   - Too HIGH R_ref -> small voltage drop dV (< 20 mV), harder for 12-bit ADC.\n"
-                "   - Too LOW R_ref  -> exceeds ESP32 GPIO 25 max (~40 mA) or collapses voltage.\n"
-                "   - Target rule: keep I_pulse around 5 - 25 mA and dV >= 30 mV:\n"
-                "       * CR2032 / CR2025 Coin Cell (3.0V): 220 - 470 Ohm (use 1k+ if weak/aged)\n"
-                "       * AA / AAA Alkaline or NiMH (1.5V): 100 - 150 Ohm\n\n"
+                "   Sets pulse current I_pulse ~= V_OCV / (R_ref + R_int) and drop dV = I_pulse * R_int.\n"
+                "   • Target I_pulse = 5–25 mA (max 40 mA GPIO limit) and dV >= 30 mV.\n"
+                "   • CR2032/CR2025 (3.0 V): 220–470 Ω (1 kΩ+ if old/weak). AA/AAA (1.5 V): 100–150 Ω.\n\n"
                 "2) High-Z OCV Hold (Phase 0, default 2.0 s):\n"
-                "   Records equilibrium Open-Circuit Voltage with zero load current.\n"
-                "   - 1.0 - 2.0 s is enough for a rested cell; use 3 - 5 s if recently pulsed.\n\n"
+                "   Measures resting V_OCV before load. Use 1–2 s if rested, 3–5 s right after discharge.\n\n"
                 "3) Pulse Width (Phase 1, default 1.0 s):\n"
-                "   Must exceed 3*tau to 5*tau of the RC curve so R_ct and C_dl converge cleanly:\n"
-                "   - 0.5 s : Fast Rs & high-freq EIS check (minimal energy drained).\n"
-                "   - 1.0 s : Standard coin/AA test (captures Rs, Rct, Cdl + 0.5-200 Hz EIS).\n"
-                "   - 2-3 s : Deep Warburg diffusion tail for slow porous electrodes.\n\n"
-                "4) Relaxation Recovery (Phase 2, default 5.0 s):\n"
-                "   Records open-circuit voltage rebound after load turn-off for 2-RC & DRT.\n"
-                "   - Choose >= 3 * tau_slow (default 5.0 s works well for most cells).\n\n"
-                "5) Sample Rate (Hz, default 1000 Hz) & ESP32 RAM Limit:\n"
-                "   First 5 ms of Pulse & Relax edges automatically capture a 40 kHz burst (200 pts)\n"
-                "   in RAM to resolve instantaneous Ohmic drop Rs cleanly.\n"
-                "   Total samples = (OCV + Pulse + Relax) * Rate + 200 must stay <= 10,000 RAM limit\n"
-                "   (e.g., max 9.8 s total @ 1000 Hz, or up to 19.6 s total @ 500 Hz).\n"
+                "   Must span >= 3*tau to 5*tau of the cell's RC curve so R_ct & C_dl converge:\n"
+                "   • 0.5 s = fast R_s check | 1.0 s = standard 1-RC + EIS (0.5–200 Hz) | 2–3 s = slow Warburg diffusion.\n\n"
+                "4) Relaxation Hold (Phase 2, default 5.0 s):\n"
+                "   Zero-current voltage rebound used for 2-RC and DRT fitting (>= 3 * tau_slow).\n\n"
+                "5) Sample Rate (Hz, default 1000 Hz) & 10,000-Sample RAM Limit:\n"
+                "   First 5 ms of pulse edge uses an automatic 40 kHz burst (200 pts) in RAM for R_s.\n"
+                "   Keep (OCV + Pulse + Relax) * Rate + 200 <= 10,000 (max 9.8 s @ 1 kHz, 19.6 s @ 500 Hz)."
             ),
         )
         txt_in.configure(state="disabled")
 
-        # Right Panel: What Each Result Parameter Measures
-        right_out, right_card = self._make_card(container, "What Each Extracted Result Parameter Measures")
-        right_out.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        # Right Card: Structured Physical Interpretation Cards
+        c_out_outer, c_out = self._make_card(
+            right_col,
+            "What Each Extracted Result Indicates (Presentation Key)",
+            "Plain-English summary of every physical and electrochemical metric on Tab 2",
+            accent=ACCENT_GREEN,
+        )
+        c_out_outer.pack(fill="both", expand=True)
 
-        txt_out = scrolledtext.ScrolledText(
-            right_card, bg=BG_INPUT, fg="#E2E8F0", relief="flat", font=("Consolas", 9), wrap="word"
-        )
-        txt_out.pack(fill="both", expand=True)
-        txt_out.insert(
-            "end",
+        interp_sections = [
             (
-                "OPEN-CIRCUIT & ENERGETICS:\n"
-                "- V_OCV (V)          : Resting equilibrium voltage -> State of Charge (SoC).\n"
-                "- V_min / dV (mV)    : Voltage sag under pulse -> checks cutoff/overpotential.\n"
-                "- I_pulse (mA)       : Mean discharge current = mean(V_pulse / R_ref).\n"
-                "- Q (mC), E (mJ)     : Charge and energy delivered during the pulse window.\n"
-                "- P_max (mW)         : Peak matched-load power = V_OCV^2 / (4 * R_s).\n\n"
-                "1-RC RANDLES EQUIVALENT CIRCUIT:\n"
-                "- R_s (Ohm)          : Instantaneous vertical drop at t=0+ -> Electrolyte ionic\n"
-                "                       resistance & contacts. Strongly tracks CORE TEMPERATURE.\n"
-                "- R_ct (Ohm)         : Exponential polarization arc -> Kinetic charge-transfer\n"
-                "                       barrier at electrode interface. Tracks AGING / SoH.\n"
-                "- C_dl (F / mF)      : Electrical double-layer capacitance -> Accessible porous\n"
-                "                       electrode surface area & pore wetting.\n"
-                "- tau = R_ct * C_dl  : Characteristic interfacial relaxation speed (63.2%).\n"
-                "- Warburg Slope (k_w): sqrt(t) tail -> Solid/pore-level ion diffusion limit.\n\n"
-                "2-RC & FREQUENCY-DOMAIN EIS / DRT:\n"
-                "- tau1_fast (1-50ms) : Fast surface-film / SEI & contact redistribution.\n"
-                "- tau2_slow (0.1-5s) : Slower Faradaic reaction & concentration relaxation.\n"
-                "- EIS R0 / R1 / C1   : Complex Nyquist fit Z(f) = -FFT(dV) / FFT(I).\n"
-                "- Min Phase & f_peak : Peak capacitive phase angle & characteristic frequency.\n"
-                "- DRT Peaks (tau)    : Regularized Distribution of Relaxation Times peaks\n"
-                "                       revealing hidden internal layers without circuit bias.\n"
+                "OPEN-CIRCUIT & ENERGETICS",
+                ACCENT_BLUE,
+                "• V_OCV (V): Resting equilibrium potential -> Directly indicates State of Charge (SoC).\n"
+                "• V_min / dV (mV): Terminal sag under load -> Checks voltage cutoff margin.\n"
+                "• I_pulse (mA) / Q (mC) / E (mJ): Actual square-wave current & charge/energy extracted.\n"
+                "• P_max (mW): Peak theoretical matched-load power V_OCV^2 / (4 * R_s).",
             ),
-        )
-        txt_out.configure(state="disabled")
+            (
+                "1-RC RANDLES EQUIVALENT CIRCUIT",
+                ACCENT_AMBER,
+                "• R_s (Ohms): Instantaneous vertical step at t=0+ -> Electrolyte ionic & contact resistance.\n"
+                "  Because ionic conductivity tracks Arrhenius kinetics, R_s is the PRIMARY indicator of CORE TEMPERATURE.\n"
+                "• R_ct (Ohms): Exponential RC polarization -> Charge-transfer barrier -> Indicates AGING / SoH & SEI growth.\n"
+                "• C_dl (mF): Double-layer capacitance -> Accessible porous electrode surface area & pore wetting.\n"
+                "• tau = R_ct * C_dl (s) & Warburg Slope: Interfacial equilibration speed & solid/pore ion diffusion.",
+            ),
+            (
+                "2-RC RELAXATION, FFT EIS & DRT FINGERPRINT",
+                ACCENT_PURPLE,
+                "• 2-RC tau1_fast (1–50 ms): Rapid surface-film / SEI & particle-contact charge redistribution.\n"
+                "• 2-RC tau2_slow (0.1–5 s): Slower Faradaic reaction & concentration gradient relaxation.\n"
+                "• EIS R0 / R1 & Phase: Z(f) = -FFT(dV)/FFT(I) across ~100 harmonics without an external FRA.\n"
+                "• DRT Peaks (tau): Model-free Tikhonov time-constant spectrum separating overlapping internal layers.",
+            ),
+            (
+                "BATTERY SAFETY QUICK CHECK",
+                ACCENT_RED,
+                "• Safe direct (<= 3.3V): CR2032/CR2025 (220–470 Ω), AA/AAA Alkaline or NiMH (100–150 Ω).\n"
+                "• NEVER direct (> 3.3V): 18650 / Li-Po (3.7–4.2V) or 9V blocks — requires MOSFET + voltage divider.",
+            ),
+        ]
+
+        for sec_title, sec_clr, sec_body in interp_sections:
+            box_out = tk.Frame(c_out, bg=BORDER_SUBTLE, padx=1, pady=1)
+            box_out.pack(fill="x", pady=(0, 8))
+            bar = tk.Frame(box_out, bg=sec_clr, height=2)
+            bar.pack(fill="x")
+            box = tk.Frame(box_out, bg=BG_INPUT, padx=10, pady=8)
+            box.pack(fill="x")
+            tk.Label(box, text=sec_title, bg=BG_INPUT, fg=sec_clr, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+            tk.Label(
+                box,
+                text=sec_body,
+                bg=BG_INPUT,
+                fg=FG_SECONDARY,
+                font=("Segoe UI", 9),
+                justify="left",
+                anchor="w",
+                wraplength=540,
+            ).pack(anchor="w", pady=(3, 0))
+
+    def _draw_wiring_diagram(self) -> None:
+        c = self.wiring_canvas
+        if c is None:
+            return
+        w = max(c.winfo_width(), 500)
+        h = max(c.winfo_height(), 165)
+        c.delete("all")
+
+        # ESP32 Block (Left)
+        ex1, ey1, ex2, ey2 = 16, 18, 165, h - 18
+        c.create_rectangle(ex1, ey1, ex2, ey2, fill="#162238", outline=ACCENT_BLUE, width=2)
+        c.create_text((ex1 + ex2) // 2, ey1 + 14, text="ESP32 Dev Module", fill=FG_PRIMARY, font=("Segoe UI", 9, "bold"))
+
+        y_g25 = ey1 + 42
+        y_g34 = ey1 + 80
+        y_gnd = ey1 + 116
+        for py, label, clr in [(y_g25, "GPIO 25 (Pulse)", ACCENT_GREEN), (y_g34, "GPIO 34 (ADC1)", ACCENT_AMBER), (y_gnd, "GND (Ref)", FG_MUTED)]:
+            c.create_oval(ex2 - 5, py - 4, ex2 + 5, py + 4, fill=clr, outline="")
+            c.create_text(ex2 - 12, py, text=label, fill=clr, font=("Consolas", 8, "bold"), anchor="e")
+
+        # Resistor R_ref (Middle Top)
+        rx1 = int(w * 0.38)
+        rx2 = rx1 + 78
+        ry_mid = y_g25
+        c.create_line(ex2 + 5, y_g25, rx1, ry_mid, fill=ACCENT_GREEN, width=2.5)
+        c.create_rectangle(rx1, ry_mid - 13, rx2, ry_mid + 13, fill="#241E38", outline=ACCENT_PURPLE, width=2)
+        c.create_text((rx1 + rx2) // 2, ry_mid, text="R_ref (Ω)", fill=ACCENT_PURPLE, font=("Consolas", 9, "bold"))
+
+        # Junction Node Row (Battery + / GPIO 34 / R_ref right leg)
+        jx = int(w * 0.66)
+        c.create_line(rx2, ry_mid, jx, ry_mid, fill=ACCENT_GREEN, width=2.5)
+        c.create_line(ex2 + 5, y_g34, jx, y_g34, jx, ry_mid, fill=ACCENT_AMBER, width=2.5)
+        c.create_oval(jx - 5, ry_mid - 5, jx + 5, ry_mid + 5, fill=ACCENT_AMBER, outline="#FFFFFF")
+        c.create_text(jx, ry_mid - 15, text="Node (+): Bat(+) + GPIO34", fill=ACCENT_AMBER, font=("Segoe UI", 8, "bold"))
+
+        # Battery Block (Right)
+        bx1, by1, bx2, by2 = int(w * 0.75), 24, w - 18, h - 22
+        c.create_rectangle(bx1, by1, bx2, by2, fill="#122721", outline=ACCENT_GREEN, width=2)
+        c.create_text((bx1 + bx2) // 2, by1 + 18, text="Battery (DUT)", fill=FG_PRIMARY, font=("Segoe UI", 9, "bold"))
+        c.create_text((bx1 + bx2) // 2, by1 + 36, text="<= 3.3 V Direct", fill=ACCENT_GREEN, font=("Consolas", 8, "bold"))
+        c.create_text(bx1 + 12, y_g25, text="(+)", fill=ACCENT_GREEN, font=("Consolas", 9, "bold"))
+        c.create_text(bx1 + 12, y_gnd, text="(-)", fill=FG_MUTED, font=("Consolas", 9, "bold"))
+
+        # Battery (+) and (-) wires
+        c.create_line(jx, ry_mid, bx1, y_g25, fill=ACCENT_GREEN, width=2.5)
+        c.create_line(ex2 + 5, y_gnd, bx1, y_gnd, fill=FG_MUTED, width=2.5)
 
     # ------------------------------------------------------------------
     # Logging & Thread-Safe UI Queue
@@ -805,9 +1148,9 @@ class BatteryPulseGUI:
                         ocv_mv = float(line.split(":", 1)[1].strip())
                         break
             if ocv_mv is not None:
-                badge = f"OCV: {ocv_mv / 1000.0:.3f} V ({ocv_mv:.0f} mV) on {port}"
+                badge = f"OCV: {ocv_mv / 1000.0:.3f} V ({ocv_mv:.0f} mV)"
                 self.ui_queue.put(("ocv", badge))
-                self.log(f"Live High-Z Open-Circuit Voltage = {ocv_mv:.1f} mV ({ocv_mv / 1000.0:.3f} V)")
+                self.log(f"Live High-Z Open-Circuit Voltage = {ocv_mv:.1f} mV ({ocv_mv / 1000.0:.3f} V) on {port}")
             elif ping_resp:
                 self.ui_queue.put(("ocv", f"Ready on {port}"))
             else:
@@ -873,7 +1216,16 @@ class BatteryPulseGUI:
             messagebox.showwarning("Invalid Input", str(exc))
             return
 
-        r_ref = params[0]
+        r_ref, _, _, ocv_s, pulse_s, relax_s, rate_hz = params
+        est_samples = int(round((ocv_s + pulse_s + relax_s) * rate_hz)) + 200
+        if est_samples > 10000:
+            messagebox.showwarning(
+                "ESP32 RAM Buffer Exceeded",
+                f"Estimated sample count ({est_samples:,}) exceeds ESP32's 10,000-sample RAM limit.\n\n"
+                "Please shorten durations or lower Sample Rate (e.g., 500 Hz) so total samples stay <= 10,000.",
+            )
+            return
+
         if self.var_save_cfg.get():
             save_r_ref_to_config(r_ref)
 
@@ -1116,24 +1468,35 @@ class BatteryPulseGUI:
             val = data.get(key)
             return float(val) if val is not None else default
 
-        self.metric_vars["v_ocv"][0].set(f"{_f('v_ocv_v'):.4f} V")
-        self.metric_vars["v_ocv"][1].set(f"Min: {_f('v_min_pulse_v'):.4f} V  |  ΔV: {_f('max_voltage_drop_mv'):.1f} mV")
+        v_ocv = _f("v_ocv_v")
+        v_min = _f("v_min_pulse_v")
+        dv_mv = _f("max_voltage_drop_mv")
+        i_ma = _f("i_pulse_mean_ma")
+        r_ref = _f("r_ref_ohm")
+        r_s = _f("r_s_ohm")
+        r_ct = _f("r_ct_ohm")
+        r_dc = _f("r_dc_total_ohm")
+        c_dl = _f("c_dl_farad")
+        r2 = _f("r_squared_2rc_relax")
 
-        self.metric_vars["i_pulse"][0].set(f"{_f('i_pulse_mean_ma'):.2f} mA")
-        self.metric_vars["i_pulse"][1].set(f"R_ref used: {_f('r_ref_ohm'):.2f} Ω")
+        self.metric_vars["v_ocv"][0].set(f"{v_ocv:.4f} V")
+        self.metric_vars["v_ocv"][1].set(f"Min: {v_min:.4f} V  |  ΔV: {dv_mv:.1f} mV")
 
-        self.metric_vars["r_s"][0].set(f"{_f('r_s_ohm'):.3f} Ω")
-        self.metric_vars["r_s"][1].set(f"R_DC Total: {_f('r_dc_total_ohm'):.3f} Ω")
+        self.metric_vars["i_pulse"][0].set(f"{i_ma:.2f} mA")
+        self.metric_vars["i_pulse"][1].set(f"R_ref used: {r_ref:.2f} Ω")
 
-        self.metric_vars["r_ct"][0].set(f"{_f('r_ct_ohm'):.3f} Ω")
+        self.metric_vars["r_s"][0].set(f"{r_s:.3f} Ω")
+        self.metric_vars["r_s"][1].set(f"R_DC Total: {r_dc:.3f} Ω")
+
+        self.metric_vars["r_ct"][0].set(f"{r_ct:.3f} Ω")
         self.metric_vars["r_ct"][1].set(f"Relax R_ct: {_f('r_ct_relax_ohm'):.3f} Ω")
 
-        self.metric_vars["c_dl"][0].set(f"{_f('c_dl_farad') * 1000.0:.3f} mF")
+        self.metric_vars["c_dl"][0].set(f"{c_dl * 1000.0:.3f} mF")
         self.metric_vars["c_dl"][1].set(f"τ = {_f('tau_sec'):.4f} s  |  Relax τ: {_f('tau_relax_sec'):.4f} s")
 
         self.metric_vars["two_rc"][0].set(f"{_f('tau1_fast_sec') * 1000:.1f} ms / {_f('tau2_slow_sec'):.3f} s")
         self.metric_vars["two_rc"][1].set(
-            f"R1={_f('r1_fast_ohm'):.2f}Ω  R2={_f('r2_slow_ohm'):.2f}Ω  R²={_f('r_squared_2rc_relax'):.4f}"
+            f"R1={_f('r1_fast_ohm'):.2f}Ω  R2={_f('r2_slow_ohm'):.2f}Ω  R²={r2:.4f}"
         )
 
         eis_r0 = data.get("eis_r0_ohm")
@@ -1150,6 +1513,11 @@ class BatteryPulseGUI:
         self.metric_vars["energy"][0].set(f"{_f('pulse_charge_mc'):.2f} mC")
         self.metric_vars["energy"][1].set(
             f"E: {_f('pulse_energy_mj'):.2f} mJ  |  P_max: {_f('max_theoretical_power_mw'):.1f} mW"
+        )
+
+        self.var_diag_summary.set(
+            f"Cell rested at {v_ocv:.3f} V  |  {i_ma:.1f} mA square pulse caused {dv_mv:.1f} mV drop  |  "
+            f"Total R_DC = {r_dc:.2f} Ω ({r_s:.2f} Ω Ohmic + {r_ct:.2f} Ω Kinetic)  |  2-RC fit R² = {r2:.4f}"
         )
 
         src = data.get("source", "measurement")
@@ -1174,7 +1542,7 @@ class BatteryPulseGUI:
         if self._pil_image is None:
             return
         w = max(self.lbl_plot.winfo_width(), 600)
-        h = max(self.lbl_plot.winfo_height(), 320)
+        h = max(self.lbl_plot.winfo_height(), 300)
         img_w, img_h = self._pil_image.size
         scale = min(w / img_w, h / img_h)
         new_size = (max(1, int(img_w * scale)), max(1, int(img_h * scale)))
@@ -1216,6 +1584,7 @@ def main() -> None:
     if args.syntax_check:
         root.update_idletasks()
         assert len(app.metric_vars) == 8
+        assert len(app.notebook.tabs()) == 3
         print("GUI_OK")
         root.destroy()
         sys.exit(0)

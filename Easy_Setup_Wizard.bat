@@ -28,18 +28,19 @@ $ICON_FAIL    = [char]::ConvertFromUtf32(0x2716) # Heavy Cross
 $ICON_SKIP    = [char]::ConvertFromUtf32(0x2014) # Dash
 $ICON_FOLDER  = [char]::ConvertFromUtf32(0x1F4C1) # Folder
 
-# Color Palette (Minimalist Dark Slate Theme)
-$CLR_BG        = [System.Drawing.Color]::FromArgb(15, 17, 23)
-$CLR_SURFACE   = [System.Drawing.Color]::FromArgb(24, 27, 36)
-$CLR_ROW_ALT   = [System.Drawing.Color]::FromArgb(20, 23, 31)
-$CLR_ROW_RUN   = [System.Drawing.Color]::FromArgb(28, 38, 56)
-$CLR_ROW_FAIL  = [System.Drawing.Color]::FromArgb(48, 22, 26)
-$CLR_CARD      = [System.Drawing.Color]::FromArgb(30, 34, 45)
-$CLR_BORDER    = [System.Drawing.Color]::FromArgb(44, 50, 68)
-$CLR_TEXT      = [System.Drawing.Color]::FromArgb(241, 243, 249)
-$CLR_MUTED     = [System.Drawing.Color]::FromArgb(139, 148, 168)
-$CLR_BLUE      = [System.Drawing.Color]::FromArgb(59, 130, 246)
-$CLR_GREEN     = [System.Drawing.Color]::FromArgb(16, 185, 129)
+# Color Palette (Modern Dark Slate Studio Theme - matches src/gui_app.py)
+$CLR_BG        = [System.Drawing.Color]::FromArgb(11, 17, 32)
+$CLR_SURFACE   = [System.Drawing.Color]::FromArgb(23, 32, 51)
+$CLR_ROW_ALT   = [System.Drawing.Color]::FromArgb(17, 25, 42)
+$CLR_ROW_RUN   = [System.Drawing.Color]::FromArgb(20, 45, 76)
+$CLR_ROW_FAIL  = [System.Drawing.Color]::FromArgb(56, 22, 28)
+$CLR_CARD      = [System.Drawing.Color]::FromArgb(30, 41, 59)
+$CLR_BORDER    = [System.Drawing.Color]::FromArgb(43, 57, 82)
+$CLR_TEXT      = [System.Drawing.Color]::FromArgb(248, 250, 252)
+$CLR_MUTED     = [System.Drawing.Color]::FromArgb(148, 163, 184)
+$CLR_BLUE      = [System.Drawing.Color]::FromArgb(56, 189, 248)
+$CLR_BLUE_DEEP = [System.Drawing.Color]::FromArgb(2, 132, 199)
+$CLR_GREEN     = [System.Drawing.Color]::FromArgb(34, 197, 94)
 $CLR_AMBER     = [System.Drawing.Color]::FromArgb(245, 158, 11)
 $CLR_RED       = [System.Drawing.Color]::FromArgb(239, 68, 68)
 
@@ -133,6 +134,7 @@ $script:TargetRepoDir = $DefaultRepo
 $script:Steps = @(
     @{
         Index = 1; Name = "System & Workspace Preparation"
+        Explain = "Creates Desktop\apps\ workspace folders and enables PowerShell scripts."
         CleanSec = 3; FastSec = 1; Status = "Pending"; ActualSec = 0
         CheckFn = {
             try { return ((Test-Path $ProjectsDir -ErrorAction SilentlyContinue) -and (Test-Path $DriversDir -ErrorAction SilentlyContinue)) } catch { return $false }
@@ -140,6 +142,7 @@ $script:Steps = @(
     },
     @{
         Index = 2; Name = "Python 3.12 Runtime"
+        Explain = "Ensures Python 3.10-3.13 is available to run GUI, EIS, and ML tools."
         CleanSec = 45; FastSec = 2; Status = "Pending"; ActualSec = 0
         CheckFn = {
             $pyExe = Get-HostPythonExe
@@ -152,6 +155,7 @@ $script:Steps = @(
     },
     @{
         Index = 3; Name = "Git & Project Repository"
+        Explain = "Verifies Git CLI and clones or validates the Battery EIS repository."
         CleanSec = 25; FastSec = 2; Status = "Pending"; ActualSec = 0
         CheckFn = {
             Refresh-SessionPath
@@ -167,6 +171,7 @@ $script:Steps = @(
     },
     @{
         Index = 4; Name = "Silicon Labs CP210x USB-UART Driver"
+        Explain = "Installs USB-to-Serial driver so Windows recognizes ESP32 Dev boards."
         CleanSec = 25; FastSec = 2; Status = "Pending"; ActualSec = 0
         CheckFn = {
             return (Test-Cp210xDriverInstalled)
@@ -174,6 +179,7 @@ $script:Steps = @(
     },
     @{
         Index = 5; Name = "Python Virtual Environment (.venv) & Libraries"
+        Explain = "Installs SciPy, NumPy, Matplotlib, Scikit-Learn, Impedance & PlatformIO (2-6 min on first run)."
         CleanSec = 120; FastSec = 3; Status = "Pending"; ActualSec = 0
         CheckFn = {
             $venvPy  = Get-VenvPythonExe
@@ -188,6 +194,7 @@ $script:Steps = @(
     },
     @{
         Index = 6; Name = "Visual Studio Code & Extensions (Optional)"
+        Explain = "Optional IDE install with PlatformIO, Python, and C/C++ extensions."
         CleanSec = 55; FastSec = 3; Status = "Pending"; ActualSec = 0
         CheckFn = {
             Refresh-SessionPath
@@ -200,6 +207,7 @@ $script:Steps = @(
     },
     @{
         Index = 7; Name = "Build & Verify ESP32 Firmware (PlatformIO)"
+        Explain = "Compiles C++ ESP32 firmware binaries locally (no hardware board needed)."
         CleanSec = 180; FastSec = 5; Status = "Pending"; ActualSec = 0
         CheckFn = {
             $b1 = Join-Path $script:TargetRepoDir "firmware\.pio\build\esp32dev\firmware.bin"
@@ -210,6 +218,7 @@ $script:Steps = @(
     },
     @{
         Index = 8; Name = "Verify Analysis Pipeline (Offline Simulation)"
+        Explain = "Runs synthetic pulse simulation across 20-55 C to verify EIS, DRT & plots."
         CleanSec = 15; FastSec = 3; Status = "Pending"; ActualSec = 0
         CheckFn = {
             $r1 = Join-Path $script:TargetRepoDir "results\verification\calibration_summary.json"
@@ -219,16 +228,18 @@ $script:Steps = @(
     },
     @{
         Index = 9; Name = "Flash Connected ESP32 Board(s) (Optional)"
+        Explain = "Detects plugged-in ESP32 USB ports and uploads compiled firmware."
         CleanSec = 25; FastSec = 5; Status = "Pending"; ActualSec = 0
         CheckFn = { return $false }
     },
     @{
-        Index = 10; Name = "Desktop Quick-Launch Shortcuts"
+        Index = 10; Name = "Desktop Quick-Launch Shortcuts & GUI"
+        Explain = "Creates one-click GUI & CLI launchers in Desktop\apps\Battery-EIS."
         CleanSec = 3; FastSec = 1; Status = "Pending"; ActualSec = 0
         CheckFn = {
             try {
-                return ((Test-Path (Join-Path $ShortcutsDir "1_Run_Battery_Pulse.bat") -ErrorAction SilentlyContinue) -and
-                        (Test-Path (Join-Path $ShortcutsDir "2_Flash_ESP32_Firmware.bat") -ErrorAction SilentlyContinue))
+                return ((Test-Path (Join-Path $ShortcutsDir "0_Battery_Pulse_GUI.bat") -ErrorAction SilentlyContinue) -and
+                        (Test-Path (Join-Path $ShortcutsDir "1_Run_Battery_Pulse.bat") -ErrorAction SilentlyContinue))
             } catch { return $false }
         }
     }
@@ -239,8 +250,8 @@ $script:Steps = @(
 # ==============================================================================
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "ESP32 Battery Pulse & EIS System Setup"
-$form.Size = New-Object System.Drawing.Size(780, 610)
+$form.Text = "ESP32 Battery Pulse & EIS Studio - Setup Wizard"
+$form.Size = New-Object System.Drawing.Size(880, 660)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedSingle"
 $form.MaximizeBox = $false
@@ -248,49 +259,55 @@ $form.BackColor = $CLR_BG
 $form.ForeColor = $CLR_TEXT
 $form.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
 
-# Minimal Top Header
+# Modern Top Header
 $headerPanel = New-Object System.Windows.Forms.Panel
 $headerPanel.Dock = "Top"
-$headerPanel.Height = 64
+$headerPanel.Height = 68
 $headerPanel.BackColor = $CLR_SURFACE
 $form.Controls.Add($headerPanel)
 
+$headerAccent = New-Object System.Windows.Forms.Panel
+$headerAccent.Dock = "Bottom"
+$headerAccent.Height = 2
+$headerAccent.BackColor = $CLR_BLUE_DEEP
+$headerPanel.Controls.Add($headerAccent)
+
 $lblTitle = New-Object System.Windows.Forms.Label
-$lblTitle.Text = "ESP32 Battery Pulse & EIS System Setup"
-$lblTitle.Font = New-Object System.Drawing.Font("Segoe UI", 13, [System.Drawing.FontStyle]::Bold)
+$lblTitle.Text = "ESP32 Battery Pulse & EIS Studio  -  Setup Wizard"
+$lblTitle.Font = New-Object System.Drawing.Font("Segoe UI", 13.5, [System.Drawing.FontStyle]::Bold)
 $lblTitle.ForeColor = $CLR_TEXT
-$lblTitle.Location = New-Object System.Drawing.Point(24, 11)
+$lblTitle.Location = New-Object System.Drawing.Point(24, 10)
 $lblTitle.AutoSize = $true
 $headerPanel.Controls.Add($lblTitle)
 
 $lblSubtitle = New-Object System.Windows.Forms.Label
-$lblSubtitle.Text = "Step 1 of 3  -  Review & Destination Folder"
+$lblSubtitle.Text = "Step 1 of 3  -  Review System Readiness & Destination Folder"
 $lblSubtitle.Font = New-Object System.Drawing.Font("Segoe UI", 9)
-$lblSubtitle.ForeColor = $CLR_MUTED
-$lblSubtitle.Location = New-Object System.Drawing.Point(26, 36)
+$lblSubtitle.ForeColor = $CLR_BLUE
+$lblSubtitle.Location = New-Object System.Drawing.Point(26, 38)
 $lblSubtitle.AutoSize = $true
 $headerPanel.Controls.Add($lblSubtitle)
 
 $lblTopEta = New-Object System.Windows.Forms.Label
 $lblTopEta.Text = "Est. time: --:--"
-$lblTopEta.Font = New-Object System.Drawing.Font("Consolas", 9.5, [System.Drawing.FontStyle]::Bold)
+$lblTopEta.Font = New-Object System.Drawing.Font("Consolas", 10, [System.Drawing.FontStyle]::Bold)
 $lblTopEta.ForeColor = $CLR_GREEN
-$lblTopEta.Location = New-Object System.Drawing.Point(540, 22)
-$lblTopEta.Size = New-Object System.Drawing.Size(200, 22)
+$lblTopEta.Location = New-Object System.Drawing.Point(625, 22)
+$lblTopEta.Size = New-Object System.Drawing.Size(215, 24)
 $lblTopEta.TextAlign = "MiddleRight"
 $headerPanel.Controls.Add($lblTopEta)
 
-# Minimal Bottom Footer
+# Modern Bottom Footer
 $footerPanel = New-Object System.Windows.Forms.Panel
 $footerPanel.Dock = "Bottom"
-$footerPanel.Height = 56
+$footerPanel.Height = 58
 $footerPanel.BackColor = $CLR_SURFACE
 $form.Controls.Add($footerPanel)
 
 $btnCancel = New-Object System.Windows.Forms.Button
 $btnCancel.Text = "Cancel"
-$btnCancel.Size = New-Object System.Drawing.Size(95, 34)
-$btnCancel.Location = New-Object System.Drawing.Point(24, 11)
+$btnCancel.Size = New-Object System.Drawing.Size(96, 34)
+$btnCancel.Location = New-Object System.Drawing.Point(24, 12)
 $btnCancel.FlatStyle = "Flat"
 $btnCancel.FlatAppearance.BorderColor = $CLR_BORDER
 $btnCancel.BackColor = $CLR_CARD
@@ -300,7 +317,7 @@ $footerPanel.Controls.Add($btnCancel)
 $btnRetry = New-Object System.Windows.Forms.Button
 $btnRetry.Text = "Retry Step"
 $btnRetry.Size = New-Object System.Drawing.Size(110, 34)
-$btnRetry.Location = New-Object System.Drawing.Point(385, 11)
+$btnRetry.Location = New-Object System.Drawing.Point(480, 12)
 $btnRetry.FlatStyle = "Flat"
 $btnRetry.FlatAppearance.BorderSize = 0
 $btnRetry.BackColor = $CLR_AMBER
@@ -311,7 +328,7 @@ $footerPanel.Controls.Add($btnRetry)
 $btnSkip = New-Object System.Windows.Forms.Button
 $btnSkip.Text = "Skip Step"
 $btnSkip.Size = New-Object System.Drawing.Size(100, 34)
-$btnSkip.Location = New-Object System.Drawing.Point(505, 11)
+$btnSkip.Location = New-Object System.Drawing.Point(600, 12)
 $btnSkip.FlatStyle = "Flat"
 $btnSkip.FlatAppearance.BorderColor = $CLR_BORDER
 $btnSkip.BackColor = $CLR_CARD
@@ -320,13 +337,13 @@ $btnSkip.Visible = $false
 $footerPanel.Controls.Add($btnSkip)
 
 $btnNext = New-Object System.Windows.Forms.Button
-$btnNext.Text = "Next >"
-$btnNext.Size = New-Object System.Drawing.Size(130, 34)
-$btnNext.Location = New-Object System.Drawing.Point(615, 11)
+$btnNext.Text = "Install & Continue >"
+$btnNext.Size = New-Object System.Drawing.Size(145, 34)
+$btnNext.Location = New-Object System.Drawing.Point(695, 12)
 $btnNext.FlatStyle = "Flat"
 $btnNext.FlatAppearance.BorderSize = 0
 $btnNext.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
-$btnNext.BackColor = $CLR_BLUE
+$btnNext.BackColor = $CLR_BLUE_DEEP
 $btnNext.ForeColor = [System.Drawing.Color]::White
 $footerPanel.Controls.Add($btnNext)
 
@@ -367,16 +384,24 @@ function New-StepTable {
 
         $lblName = New-Object System.Windows.Forms.Label
         $lblName.Text = $script:Steps[$i].Name
-        $lblName.Location = New-Object System.Drawing.Point(200, 4)
-        $lblName.Size = New-Object System.Drawing.Size(($W - 310), ($RowHeight - 6))
+        $lblName.Location = New-Object System.Drawing.Point(195, 4)
+        $lblName.Size = New-Object System.Drawing.Size(270, ($RowHeight - 6))
         $lblName.ForeColor = $CLR_TEXT
-        $lblName.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+        $lblName.Font = New-Object System.Drawing.Font("Segoe UI", 8.8, [System.Drawing.FontStyle]::Bold)
         $rowPanel.Controls.Add($lblName)
+
+        $lblExplain = New-Object System.Windows.Forms.Label
+        $lblExplain.Text = $script:Steps[$i].Explain
+        $lblExplain.Location = New-Object System.Drawing.Point(468, 4)
+        $lblExplain.Size = New-Object System.Drawing.Size(($W - 565), ($RowHeight - 6))
+        $lblExplain.ForeColor = $CLR_MUTED
+        $lblExplain.Font = New-Object System.Drawing.Font("Segoe UI", 8)
+        $rowPanel.Controls.Add($lblExplain)
 
         $lblTime = New-Object System.Windows.Forms.Label
         $lblTime.Text = "--:--"
-        $lblTime.Location = New-Object System.Drawing.Point(($W - 105), 4)
-        $lblTime.Size = New-Object System.Drawing.Size(92, ($RowHeight - 6))
+        $lblTime.Location = New-Object System.Drawing.Point(($W - 92), 4)
+        $lblTime.Size = New-Object System.Drawing.Size(80, ($RowHeight - 6))
         $lblTime.TextAlign = "TopRight"
         $lblTime.ForeColor = $CLR_MUTED
         $lblTime.Font = New-Object System.Drawing.Font("Consolas", 9)
@@ -395,18 +420,33 @@ function New-StepTable {
 }
 
 # ==============================================================================
-# PAGE 1: Clean Welcome & Folder Selection
+# PAGE 1: Clean Welcome, Overview Banner & Folder Selection
 # ==============================================================================
 
 $pageWelcome = New-Object System.Windows.Forms.Panel
-$pageWelcome.Location = New-Object System.Drawing.Point(0, 64)
-$pageWelcome.Size = New-Object System.Drawing.Size(764, 450)
+$pageWelcome.Location = New-Object System.Drawing.Point(0, 68)
+$pageWelcome.Size = New-Object System.Drawing.Size(864, 492)
 $form.Controls.Add($pageWelcome)
+
+# Overview Callout Banner (Makes the setup purpose easy to explain at a glance)
+$cardIntro = New-Object System.Windows.Forms.Panel
+$cardIntro.Location = New-Object System.Drawing.Point(24, 10)
+$cardIntro.Size = New-Object System.Drawing.Size(816, 42)
+$cardIntro.BackColor = $CLR_CARD
+$pageWelcome.Controls.Add($cardIntro)
+
+$lblIntro = New-Object System.Windows.Forms.Label
+$lblIntro.Text = "One-click setup for 3-wire ESP32 battery EIS (GPIO 25 -> R_ref -> Bat(+), GPIO 34 sense, Bat(-) -> GND): installs Python, SciPy/EIS, builds firmware & creates the Desktop GUI."
+$lblIntro.Location = New-Object System.Drawing.Point(12, 6)
+$lblIntro.Size = New-Object System.Drawing.Size(792, 30)
+$lblIntro.ForeColor = $CLR_BLUE
+$lblIntro.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+$cardIntro.Controls.Add($lblIntro)
 
 # Folder Card
 $cardFolder = New-Object System.Windows.Forms.Panel
-$cardFolder.Location = New-Object System.Drawing.Point(24, 14)
-$cardFolder.Size = New-Object System.Drawing.Size(720, 66)
+$cardFolder.Location = New-Object System.Drawing.Point(24, 60)
+$cardFolder.Size = New-Object System.Drawing.Size(816, 66)
 $cardFolder.BackColor = $CLR_SURFACE
 $pageWelcome.Controls.Add($cardFolder)
 
@@ -421,7 +461,7 @@ $cardFolder.Controls.Add($lblFolderCap)
 $txtRepoPath = New-Object System.Windows.Forms.TextBox
 $txtRepoPath.Text = $DefaultRepo
 $txtRepoPath.Location = New-Object System.Drawing.Point(14, 28)
-$txtRepoPath.Size = New-Object System.Drawing.Size(572, 26)
+$txtRepoPath.Size = New-Object System.Drawing.Size(668, 26)
 $txtRepoPath.BackColor = $CLR_BG
 $txtRepoPath.ForeColor = $CLR_TEXT
 $txtRepoPath.BorderStyle = "FixedSingle"
@@ -430,7 +470,7 @@ $cardFolder.Controls.Add($txtRepoPath)
 
 $btnBrowse = New-Object System.Windows.Forms.Button
 $btnBrowse.Text = "$ICON_FOLDER Browse..."
-$btnBrowse.Location = New-Object System.Drawing.Point(596, 26)
+$btnBrowse.Location = New-Object System.Drawing.Point(692, 26)
 $btnBrowse.Size = New-Object System.Drawing.Size(110, 28)
 $btnBrowse.FlatStyle = "Flat"
 $btnBrowse.FlatAppearance.BorderColor = $CLR_BORDER
@@ -440,21 +480,21 @@ $cardFolder.Controls.Add($btnBrowse)
 
 # Checklist Header
 $lblScanHeader = New-Object System.Windows.Forms.Label
-$lblScanHeader.Text = "System Readiness (All 10 Steps)"
+$lblScanHeader.Text = "System Readiness & Step Breakdown (All 10 Steps)"
 $lblScanHeader.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $lblScanHeader.ForeColor = $CLR_MUTED
-$lblScanHeader.Location = New-Object System.Drawing.Point(24, 90)
+$lblScanHeader.Location = New-Object System.Drawing.Point(24, 134)
 $lblScanHeader.AutoSize = $true
 $pageWelcome.Controls.Add($lblScanHeader)
 
-$tblPrecheck = New-StepTable -X 24 -Y 112 -W 720 -RowHeight 27
+$tblPrecheck = New-StepTable -X 24 -Y 156 -W 816 -RowHeight 28
 $pageWelcome.Controls.Add($tblPrecheck.Container)
 
 # Minimal Options Bar at Bottom of Page 1
 $chkFlashBoards = New-Object System.Windows.Forms.CheckBox
 $chkFlashBoards.Text = "Prompt to flash connected ESP32 board(s)"
 $chkFlashBoards.Checked = $true
-$chkFlashBoards.Location = New-Object System.Drawing.Point(24, 400)
+$chkFlashBoards.Location = New-Object System.Drawing.Point(24, 454)
 $chkFlashBoards.AutoSize = $true
 $chkFlashBoards.ForeColor = $CLR_TEXT
 $pageWelcome.Controls.Add($chkFlashBoards)
@@ -462,7 +502,7 @@ $pageWelcome.Controls.Add($chkFlashBoards)
 $chkVsCode = New-Object System.Windows.Forms.CheckBox
 $chkVsCode.Text = "Install VS Code (Optional)"
 $chkVsCode.Checked = $false
-$chkVsCode.Location = New-Object System.Drawing.Point(310, 400)
+$chkVsCode.Location = New-Object System.Drawing.Point(345, 454)
 $chkVsCode.AutoSize = $true
 $chkVsCode.ForeColor = $CLR_MUTED
 $pageWelcome.Controls.Add($chkVsCode)
@@ -470,7 +510,7 @@ $pageWelcome.Controls.Add($chkVsCode)
 $chkDryRun = New-Object System.Windows.Forms.CheckBox
 $chkDryRun.Text = "Safe Test Mode (Dry-Run)"
 $chkDryRun.Checked = $false
-$chkDryRun.Location = New-Object System.Drawing.Point(535, 400)
+$chkDryRun.Location = New-Object System.Drawing.Point(595, 454)
 $chkDryRun.AutoSize = $true
 $chkDryRun.ForeColor = $CLR_AMBER
 $pageWelcome.Controls.Add($chkDryRun)
@@ -480,47 +520,55 @@ $pageWelcome.Controls.Add($chkDryRun)
 # ==============================================================================
 
 $pageProgress = New-Object System.Windows.Forms.Panel
-$pageProgress.Location = New-Object System.Drawing.Point(0, 64)
-$pageProgress.Size = New-Object System.Drawing.Size(764, 450)
+$pageProgress.Location = New-Object System.Drawing.Point(0, 68)
+$pageProgress.Size = New-Object System.Drawing.Size(864, 492)
 $pageProgress.Visible = $false
 $form.Controls.Add($pageProgress)
 
 # Top Progress Card
 $cardProg = New-Object System.Windows.Forms.Panel
-$cardProg.Location = New-Object System.Drawing.Point(24, 12)
-$cardProg.Size = New-Object System.Drawing.Size(720, 104)
+$cardProg.Location = New-Object System.Drawing.Point(24, 10)
+$cardProg.Size = New-Object System.Drawing.Size(816, 122)
 $cardProg.BackColor = $CLR_SURFACE
 $pageProgress.Controls.Add($cardProg)
 
 $lblCurrentStepTitle = New-Object System.Windows.Forms.Label
 $lblCurrentStepTitle.Text = "Preparing setup..."
 $lblCurrentStepTitle.Location = New-Object System.Drawing.Point(16, 10)
-$lblCurrentStepTitle.Size = New-Object System.Drawing.Size(560, 22)
+$lblCurrentStepTitle.Size = New-Object System.Drawing.Size(660, 22)
 $lblCurrentStepTitle.Font = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
 $lblCurrentStepTitle.ForeColor = $CLR_TEXT
 $cardProg.Controls.Add($lblCurrentStepTitle)
 
 $lblPercentBig = New-Object System.Windows.Forms.Label
 $lblPercentBig.Text = "0%"
-$lblPercentBig.Location = New-Object System.Drawing.Point(610, 8)
+$lblPercentBig.Location = New-Object System.Drawing.Point(706, 8)
 $lblPercentBig.Size = New-Object System.Drawing.Size(92, 24)
 $lblPercentBig.TextAlign = "MiddleRight"
 $lblPercentBig.Font = New-Object System.Drawing.Font("Consolas", 13, [System.Drawing.FontStyle]::Bold)
 $lblPercentBig.ForeColor = $CLR_BLUE
 $cardProg.Controls.Add($lblPercentBig)
 
+$lblStepExplain = New-Object System.Windows.Forms.Label
+$lblStepExplain.Text = "Starting installation sequence..."
+$lblStepExplain.Location = New-Object System.Drawing.Point(16, 33)
+$lblStepExplain.Size = New-Object System.Drawing.Size(784, 18)
+$lblStepExplain.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+$lblStepExplain.ForeColor = $CLR_BLUE
+$cardProg.Controls.Add($lblStepExplain)
+
 $lblSubStatus = New-Object System.Windows.Forms.Label
 $lblSubStatus.Text = "Initializing..."
-$lblSubStatus.Location = New-Object System.Drawing.Point(16, 34)
-$lblSubStatus.Size = New-Object System.Drawing.Size(688, 18)
+$lblSubStatus.Location = New-Object System.Drawing.Point(16, 52)
+$lblSubStatus.Size = New-Object System.Drawing.Size(784, 18)
 $lblSubStatus.Font = New-Object System.Drawing.Font("Consolas", 8.5)
 $lblSubStatus.ForeColor = $CLR_MUTED
 $cardProg.Controls.Add($lblSubStatus)
 
 # Custom Modern Smooth Progress Bar Track & Fill
 $barTrack = New-Object System.Windows.Forms.Panel
-$barTrack.Location = New-Object System.Drawing.Point(16, 58)
-$barTrack.Size = New-Object System.Drawing.Size(688, 12)
+$barTrack.Location = New-Object System.Drawing.Point(16, 74)
+$barTrack.Size = New-Object System.Drawing.Size(784, 12)
 $barTrack.BackColor = $CLR_BG
 $cardProg.Controls.Add($barTrack)
 
@@ -533,7 +581,7 @@ $barTrack.Controls.Add($barFill)
 # Elapsed & Remaining Time Row inside Progress Card
 $lblElapsed = New-Object System.Windows.Forms.Label
 $lblElapsed.Text = "Elapsed: 00:00"
-$lblElapsed.Location = New-Object System.Drawing.Point(16, 78)
+$lblElapsed.Location = New-Object System.Drawing.Point(16, 94)
 $lblElapsed.AutoSize = $true
 $lblElapsed.Font = New-Object System.Drawing.Font("Consolas", 9)
 $lblElapsed.ForeColor = $CLR_MUTED
@@ -541,7 +589,7 @@ $cardProg.Controls.Add($lblElapsed)
 
 $lblRemaining = New-Object System.Windows.Forms.Label
 $lblRemaining.Text = "Remaining: ~00:00"
-$lblRemaining.Location = New-Object System.Drawing.Point(250, 78)
+$lblRemaining.Location = New-Object System.Drawing.Point(290, 94)
 $lblRemaining.AutoSize = $true
 $lblRemaining.Font = New-Object System.Drawing.Font("Consolas", 9, [System.Drawing.FontStyle]::Bold)
 $lblRemaining.ForeColor = $CLR_AMBER
@@ -549,7 +597,7 @@ $cardProg.Controls.Add($lblRemaining)
 
 $lblStepCounter = New-Object System.Windows.Forms.Label
 $lblStepCounter.Text = "0 / 10 completed"
-$lblStepCounter.Location = New-Object System.Drawing.Point(540, 78)
+$lblStepCounter.Location = New-Object System.Drawing.Point(636, 94)
 $lblStepCounter.Size = New-Object System.Drawing.Size(164, 18)
 $lblStepCounter.TextAlign = "MiddleRight"
 $lblStepCounter.Font = New-Object System.Drawing.Font("Consolas", 9)
@@ -557,15 +605,15 @@ $lblStepCounter.ForeColor = $CLR_GREEN
 $cardProg.Controls.Add($lblStepCounter)
 
 # All 10 Steps Live Table
-$tblSteps = New-StepTable -X 24 -Y 124 -W 720 -RowHeight 25
+$tblSteps = New-StepTable -X 24 -Y 140 -W 816 -RowHeight 25
 $pageProgress.Controls.Add($tblSteps.Container)
 
-# Compact Console Log Output at Bottom
+# Live Console Log Output at Bottom
 $txtConsole = New-Object System.Windows.Forms.RichTextBox
-$txtConsole.Location = New-Object System.Drawing.Point(24, 384)
-$txtConsole.Size = New-Object System.Drawing.Size(720, 56)
+$txtConsole.Location = New-Object System.Drawing.Point(24, 402)
+$txtConsole.Size = New-Object System.Drawing.Size(816, 78)
 $txtConsole.ReadOnly = $true
-$txtConsole.BackColor = [System.Drawing.Color]::FromArgb(11, 13, 18)
+$txtConsole.BackColor = [System.Drawing.Color]::FromArgb(9, 14, 26)
 $txtConsole.ForeColor = $CLR_MUTED
 $txtConsole.Font = New-Object System.Drawing.Font("Consolas", 8.5)
 $txtConsole.BorderStyle = "FixedSingle"
@@ -577,14 +625,14 @@ $pageProgress.Controls.Add($txtConsole)
 # ==============================================================================
 
 $pageFinish = New-Object System.Windows.Forms.Panel
-$pageFinish.Location = New-Object System.Drawing.Point(0, 64)
-$pageFinish.Size = New-Object System.Drawing.Size(764, 450)
+$pageFinish.Location = New-Object System.Drawing.Point(0, 68)
+$pageFinish.Size = New-Object System.Drawing.Size(864, 492)
 $pageFinish.Visible = $false
 $form.Controls.Add($pageFinish)
 
 $cardDone = New-Object System.Windows.Forms.Panel
-$cardDone.Location = New-Object System.Drawing.Point(24, 18)
-$cardDone.Size = New-Object System.Drawing.Size(720, 345)
+$cardDone.Location = New-Object System.Drawing.Point(24, 14)
+$cardDone.Size = New-Object System.Drawing.Size(816, 384)
 $cardDone.BackColor = $CLR_SURFACE
 $pageFinish.Controls.Add($cardDone)
 
@@ -597,7 +645,7 @@ $lblFinishBanner.ForeColor = $CLR_GREEN
 $cardDone.Controls.Add($lblFinishBanner)
 
 $lblFinishSub = New-Object System.Windows.Forms.Label
-$lblFinishSub.Text = "All Python libraries, ESP32 firmware binary, and EIS/DRT pipeline checks are ready."
+$lblFinishSub.Text = "All Python libraries, ESP32 firmware binary, EIS/DRT pipeline checks, and the Desktop GUI are ready."
 $lblFinishSub.Location = New-Object System.Drawing.Point(22, 48)
 $lblFinishSub.AutoSize = $true
 $lblFinishSub.ForeColor = $CLR_MUTED
@@ -605,7 +653,7 @@ $cardDone.Controls.Add($lblFinishSub)
 
 $txtSummaryReport = New-Object System.Windows.Forms.RichTextBox
 $txtSummaryReport.Location = New-Object System.Drawing.Point(20, 78)
-$txtSummaryReport.Size = New-Object System.Drawing.Size(680, 245)
+$txtSummaryReport.Size = New-Object System.Drawing.Size(776, 284)
 $txtSummaryReport.ReadOnly = $true
 $txtSummaryReport.BackColor = $CLR_BG
 $txtSummaryReport.ForeColor = $CLR_TEXT
@@ -614,9 +662,9 @@ $txtSummaryReport.BorderStyle = "FixedSingle"
 $cardDone.Controls.Add($txtSummaryReport)
 
 $chkLaunchGui = New-Object System.Windows.Forms.CheckBox
-$chkLaunchGui.Text = "Launch ESP32 Battery Pulse & Results GUI when I click Finish"
+$chkLaunchGui.Text = "Launch ESP32 Battery Pulse & EIS Studio GUI when I click Finish (double-click Run_Battery_GUI.bat anytime)"
 $chkLaunchGui.Checked = $true
-$chkLaunchGui.Location = New-Object System.Drawing.Point(26, 374)
+$chkLaunchGui.Location = New-Object System.Drawing.Point(26, 412)
 $chkLaunchGui.AutoSize = $true
 $chkLaunchGui.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $chkLaunchGui.ForeColor = $CLR_GREEN
@@ -625,7 +673,7 @@ $pageFinish.Controls.Add($chkLaunchGui)
 $chkOpenShortcuts = New-Object System.Windows.Forms.CheckBox
 $chkOpenShortcuts.Text = "Open Quick-Launch Shortcuts folder (Desktop\apps\Battery-EIS)"
 $chkOpenShortcuts.Checked = $false
-$chkOpenShortcuts.Location = New-Object System.Drawing.Point(26, 404)
+$chkOpenShortcuts.Location = New-Object System.Drawing.Point(26, 442)
 $chkOpenShortcuts.AutoSize = $true
 $chkOpenShortcuts.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
 $chkOpenShortcuts.ForeColor = $CLR_TEXT
@@ -940,6 +988,7 @@ function Execute-Step {
     $script:CurrentStepStartTime = Get-Date
     $stepObj = $script:Steps[$StepIndex - 1]
     $lblCurrentStepTitle.Text = "Step $StepIndex of 10  -  $($stepObj.Name)"
+    $lblStepExplain.Text = $stepObj.Explain
     Update-StepRowUI -StepIdx $StepIndex -State "Running" -InfoText "Running..."
     Update-TimeAndProgressUI -CurrentStepIndex $StepIndex -StepPercent 10
 
@@ -1331,9 +1380,11 @@ $btnNext.Add_Click({
             Start-Process explorer.exe -ArgumentList "`"$ShortcutsDir`""
         }
         if ($chkLaunchGui.Checked) {
-            $venvPy = Join-Path $script:TargetRepoDir ".venv\Scripts\python.exe"
-            if (Test-Path $venvPy) {
-                Start-Process -FilePath $venvPy -ArgumentList "-m src.gui_app" -WorkingDirectory $script:TargetRepoDir
+            $venvPyW = Join-Path $script:TargetRepoDir ".venv\Scripts\pythonw.exe"
+            $venvPy  = Join-Path $script:TargetRepoDir ".venv\Scripts\python.exe"
+            $targetPy = if (Test-Path $venvPyW) { $venvPyW } else { $venvPy }
+            if (Test-Path $targetPy) {
+                Start-Process -FilePath $targetPy -ArgumentList "-m src.gui_app" -WorkingDirectory $script:TargetRepoDir
             }
         }
         $form.Close()
